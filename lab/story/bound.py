@@ -194,6 +194,28 @@ def replay(root, binary):
     unit = ["python3", "-B", "-m", "unittest", "-v"]
     check("OK" in run(*unit, ORIGINAL).stderr, "JSON Lines regression.")
     check("FAILED (failures=1)" in run(*unit, ARCHIVE, expected=1).stderr, "Expected archive failure.")
+    receipt = work / ".contextpins" / (row["id"] + ".json")
+    previous = receipt.read_bytes()
+    terminal = Terminal([str(entry), "recheck", row["id"][:8]], work, owner.env)
+    try:
+
+        def review():
+            if not terminal.closed and select.select([terminal.fd], [], [], 0.01)[0]:
+                terminal.read()
+            return terminal.closed or "[y/N]" in terminal.plain()
+
+        wait_until(review, label="recheck confirmation")
+        for marker in (ARCHIVE, FIXTURE, "importer.py"):
+            check(marker in terminal.plain(), "Missing file or test from preview.")
+        terminal.send(b"y\n")
+        wait_until(terminal.exited, label="local recheck")
+        check(terminal.status == 1, "The changed importer should fail the local recheck.")
+    finally:
+        terminal.close()
+    check(receipt.read_bytes() == previous and status() == stale, "The original recording changed.")
+    (updated,) = json.loads(run(entry, "status", "--json").stdout)
+    local = updated["local_check"]
+    check(local["state"] == "fail" and local["test"] == ARCHIVE, "Local regression missed.")
     return dict(
         version=version,
         gate=steps,
@@ -207,6 +229,8 @@ def replay(root, binary):
         changed=stale["changed_or_missing"],
         jsonl_after_edit="pass",
         archive_after_edit="fail",
+        recheck=local["state"],
+        original_recording_unchanged=True,
     )
 
 

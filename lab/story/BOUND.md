@@ -25,6 +25,9 @@ on exit.
    `[725]`. **PASS** covers this test. Only the input was pinned in advance.
 4. After the server stops, deleting BOM handling from `importer.py` makes the receipt **STALE**.
    Separate reruns confirm that the archive test now fails while JSON Lines still passes.
+5. The harness types `contextpins recheck ID` with the short ID into a local terminal,
+   inspects the preview and confirms. The archive test fails again. The local result appears
+   separately and the original project recording stays byte-for-byte identical.
 
 CSV handling was already intact before the note. The scripted response to the note records the check. No CSV repair was needed.
 
