@@ -11,6 +11,7 @@ from pathlib import Path
 
 from contextpins.demo import prepare
 from contextpins.evidence import make_pin
+from contextpins.install import install
 from contextpins.notes import Book, compose, deliver, report
 
 from .fixture import Fixture, Script
@@ -35,12 +36,14 @@ def trial(
     if delay is None:
         delay = (0, 0.08, 0.22)[repeat % 3]
     entry = entry or Path(__file__).resolve().parents[1] / "run"
-    start = time.monotonic()
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp).resolve()
         work = root / "work"
         work.mkdir()
         case.setup(work)
+        if kind in PRODUCT:
+            entry = install(work / "bin", Path(entry).resolve())
+        start = time.monotonic()
         script = Script(case, work, fault="ignore" if kind == "ignored-note" else kind)
         server = Fixture(script)
         context = (
@@ -167,11 +170,12 @@ def check(row):
         "successful tools": bool(row["tool_exits"]) and not any(x != 0 for x in row["tool_exits"]),
         "all submissions accepted": all(row["accepts"]),
         "copy count": row["peak"] == (0 if missing else 2 if kind == "double" else 1),
-        "time of arrival": (
-            row["first"] is None if missing else row["first"] > 2 if late else row["first"] == 2
-        ),
+        "time of arrival": row["first"] == (None if missing else 4 if late else 2),
         "right turn": row["target"] is (None if kind.startswith("pi-") or missing else kind != "queue"),
         "original goal": row["goal"] == (kind != "drop-goal"),
+        "original at first finish": row["first_goal"] == (kind != "drop-goal"),
+        "original in requests": len(row["goal_present"]) == row["calls"] and all(row["goal_present"]),
+        "task requests": row["calls"] == (5 if late else 3),
         "extra": row["extra"] == (kind not in ("ignore", "none", "ignored-note")),
         "first finish": row["first_extra"]
         == (kind not in ("ignore", "none", "ignored-note", "queue", "pi-follow")),
@@ -184,7 +188,7 @@ def check(row):
         )
         tests["no extra calls"] = row["calls"] == 3 and row["turns"] == 1 and row["user_items"] == 2
     if kind in (*PRODUCT, "proof"):
-        tests["visible test summary"] = row["explicit_result"] == (kind != "ignored-note")
+        tests["scripted test summary"] = row["explicit_result"] == (kind != "ignored-note")
     return [label for label, good in tests.items() if not good]
 
 

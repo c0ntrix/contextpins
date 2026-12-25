@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import shlex
 import sqlite3
 import sys
 from datetime import datetime
@@ -9,7 +10,7 @@ from pathlib import Path
 
 from . import VERSION, evidence, session
 from .install import install, install_skill
-from .notes import STATES, Book, compose, deliver, home, report
+from .notes import STATES, Book, compose, deliver, home, project_key, report
 from .transport import Unavailable
 
 
@@ -23,6 +24,9 @@ def stamp(when):
 
 def target_label(target):
     title = clean(target.title)[:75] or "Untitled task"
+    label = session.label_for(target.socket)
+    if label:
+        title = f"[{label}] {title}"
     return (
         f"{title}  ·  started {stamp(target.started)}\n"
         f"  Thread {target.thread}\n  Turn   {target.turn}\n  Target {target.key}"
@@ -36,6 +40,8 @@ def show(item):
     if item["turn"]:
         print(f"  Thread …{item['thread'][-8:]}   Turn …{item['turn'][-8:]}   {stamp(item['created'])}")
     print("  " + STATES[item["delivery"]])
+    if item["fixtures"]:
+        print("  Pinned input  " + ", ".join(clean(x) for x in item["fixtures"]))
     if item["delivery"] == "draft":
         print(f"  contextpins send {note_id}   ·   contextpins withdraw {note_id}")
     if item["delivery"] in ("closed", "rejected", "draft"):
@@ -45,15 +51,17 @@ def show(item):
         print(f"  {clean(check['test'])}  ({item['selection']})")
     if item["pinned_test"] and item["pinned_test"] != check.get("test"):
         print("  Expected test  " + clean(item["pinned_test"]))
-    if check.get("watches"):
-        pinned = item["pinned_watches"] == check["watches"]
+    watches = [x for x in check.get("watches", []) if x not in item["fixtures"]]
+    pinned_sources = [x for x in item["pinned_watches"] if x not in item["fixtures"]]
+    if watches:
+        pinned = pinned_sources == watches
         print(
             "  Watched  "
-            + ", ".join(clean(x) for x in check["watches"])
+            + ", ".join(clean(x) for x in watches)
             + ("  (pinned)" if pinned else "  (agent-selected)")
         )
-    if item["pinned_watches"] and item["pinned_watches"] != check.get("watches"):
-        print("  Expected files  " + ", ".join(clean(x) for x in item["pinned_watches"]))
+    if pinned_sources and pinned_sources != watches:
+        print("  Expected files  " + ", ".join(clean(x) for x in pinned_sources))
     if check.get("at"):
         print("  Checked  " + stamp(check["at"]))
 
@@ -66,13 +74,15 @@ def _parser():
     commands = parser.add_subparsers(dest="command")
     demo = commands.add_parser("demo", help="try a local gated import with a scripted model")
     demo.add_argument("--auto", action="store_true", help="skip the interactive pauses")
-    demo.add_argument("--mode", choices=["pass", "ignore", "late"], default="pass")
+    demo.add_argument("--mode", choices=["pass", "ignore", "late", "weak"], default="pass")
     demo.add_argument("--case", choices=["import", "tree"], default="import")
     commands.add_parser("install", help="build one offline executable").add_argument(
         "directory", type=Path
     )
-    commands.add_parser("install-skill", help="add the optional skill to this project's .agents/skills")
-    commands.add_parser("codex", help="open the Codex CLI on a dedicated private socket")
+    add_skill = commands.add_parser("install-skill", help="install the skill in one existing project")
+    add_skill.add_argument("project", nargs="?", type=Path, help="defaults to the current directory")
+    start = commands.add_parser("codex", help="open the Codex CLI on a dedicated private socket")
+    start.add_argument("--label", help="short local name for distinguishing parallel tasks")
     targets = commands.add_parser("targets", help="list eligible active jobs in this directory")
     targets.add_argument("--json", action="store_true")
     note = commands.add_parser("note", help="choose the task before typing an addition")
@@ -85,12 +95,18 @@ def _parser():
         group = p.add_mutually_exclusive_group()
         group.add_argument("--socket", help="path to a private Codex Unix socket you control")
         group.add_argument(
-            "--shared", action="store_true", help="use your already running local Codex daemon"
+            "--shared", action="store_true", help="look up the existing default local Codex socket"
         )
     for p in (note, paste):
         p.add_argument("--test", help="pin an existing unittest ID, e.g. test_csv.File.test_old")
         p.add_argument(
-            "--watch", action="append", default=[], help="relative implementation file, repeatable"
+            "--fixture",
+            action="append",
+            default=[],
+            help="pin an existing input file before sending, repeatable",
+        )
+        p.add_argument(
+            "--watch", action="append", default=[], help="watch a file after the test, repeatable"
         )
         p.add_argument("message", nargs="?", help="or type after viewing the target")
     status = commands.add_parser("status", help="check local receipts without running tests")
@@ -112,7 +128,14 @@ def _parser():
     record.add_argument("test")
     record.add_argument("--watch", action="append", required=True)
     record.add_argument("--expect-thread", help="require the selected Codex thread")
+    record.add_argument("--project-key", help="require the original project directory")
     record.add_argument("--test-sha256", help="require the original pinned test file")
+    record.add_argument(
+        "--fixture-check",
+        action="append",
+        default=[],
+        help="require an original input, in SHA256:path form",
+    )
     return parser
 
 
@@ -155,18 +178,29 @@ def run(args, entry):
     cmd = args.command
     if cmd == "install":
         target = install(args.directory.expanduser().absolute(), entry)
-        print(f"Installed {clean(target)}\nTry the demo with {clean(target)} demo")
+        print(f"Installed {clean(target)}\nTry the demo with {shlex.quote(clean(target))} demo")
         return 0
     if cmd == "install-skill":
-        print("Installed " + clean(install_skill(root, entry)))
+        project = args.project.expanduser().resolve(strict=True) if args.project else root
+        if not project.is_dir():
+            raise ValueError("Choose an existing project directory.")
+        print("Installed " + clean(install_skill(project, entry)))
         return 0
     if cmd == "demo":
         from .demo import demo
 
         return demo(entry, args.case, args.auto or not sys.stdin.isatty(), args.mode)
     if cmd == "codex":
-        return session.start(root)
+        return session.start(root, args.label)
     if cmd == "record":
+        if args.project_key is not None and args.project_key != project_key(root, args.id):
+            raise ValueError("This command belongs to another project directory. No test ran.")
+        fixtures = {}
+        for value in args.fixture_check:
+            digest, sep, path = value.partition(":")
+            if not sep or not path or path in fixtures:
+                raise ValueError("Use one SHA256:path per fixture.")
+            fixtures[path] = digest
         result = evidence.record(
             root,
             args.id,
@@ -174,6 +208,7 @@ def run(args, entry):
             args.watch,
             expected_thread=args.expect_thread,
             expected_sha256=args.test_sha256,
+            expected_fixtures=fixtures,
         )
         print("Test run ", result["state"].upper(), clean(args.test), result["detail"])
         print("Use contextpins status to check the note and watched files.")
@@ -193,7 +228,13 @@ def run(args, entry):
                 print(
                     json.dumps(
                         [
-                            dict(target=t.key, thread=t.thread, turn=t.turn, started=t.started)
+                            dict(
+                                target=t.key,
+                                thread=t.thread,
+                                turn=t.turn,
+                                started=t.started,
+                                label=session.label_for(t.socket),
+                            )
                             for t in candidates
                         ]
                     )
@@ -216,7 +257,9 @@ def run(args, entry):
             raise ValueError(
                 "For an inline message use --target, or run note and type after selection."
             )
-        pin = evidence.make_pin(root, args.test, args.watch)
+        if args.test:
+            evidence.check_definition(root, args.test)
+        pin = evidence.make_pin(root, args.test, args.watch, args.fixture)
         text = args.message if args.message is not None else input("Context › ")
         with Book() as book:
             row, new = book.create(root, target, text, pin)
@@ -247,7 +290,7 @@ def run(args, entry):
                 print(f"{clean(root)}   ·   {len(rows)} local note(s)")
                 for item in items:
                     show(item)
-                if items:
+                if any(i["check"]["state"] == "pass" for i in items):
                     print("\nPASS means one test passed. Review its assertions and the watched files.")
             return 0
         row = rows[0]
@@ -261,7 +304,9 @@ def run(args, entry):
         if cmd == "forget":
             print("This clears duplicate protection. A later test could create a new receipt.")
         if retained:
-            print("Could not safely remove the receipt. Inspect .contextpins manually.", file=sys.stderr)
+            print(
+                "Could not safely remove the receipt. Inspect .contextpins manually.", file=sys.stderr
+            )
             return 2
         return 0
 

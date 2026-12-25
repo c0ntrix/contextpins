@@ -11,6 +11,7 @@ from lab.shared import shared, single_target
 
 from .cli import show
 from .evidence import make_pin
+from .install import install
 from .notes import Book, compose, deliver, recorder, report
 
 SAMPLE_TEST = "test_change.Change.test_requirement"
@@ -42,18 +43,19 @@ def demo(entry, name, auto, mode):
     print(f"\nOriginal goal   {goal}\nLate context    {case.note}")
     if not auto:
         choice = input(
-            "\nEnter to try it  ·  i to ignore the note  ·  l to finish too soon  ·  q to quit  › "
+            "\nEnter to try it  ·  i ignored  ·  l late  ·  w weak test  ·  q quit  › "
         ).strip()
-        if choice not in ("", "i", "l"):
+        if choice not in ("", "i", "l", "w"):
             print("Demo cancelled.")
             return 0
-        mode = {"i": "ignore", "l": "late"}.get(choice, mode)
+        mode = {"i": "ignore", "l": "late", "w": "weak"}.get(choice, mode)
     with tempfile.TemporaryDirectory(prefix="pins-") as directory:
         root = Path(directory).resolve()
         work = root / "work"
         script = Script(case, work, fault=mode)
         with Fixture(script) as server, shared(root, server.url) as owner:
             case.setup(work)
+            entry = install(work / "bin", entry)
             owner.start(case.prompt)
             step = work / "progress"
             wait_until(
@@ -73,6 +75,8 @@ def demo(entry, name, auto, mode):
                     print("    The original turn ended just before send.")
                 elif mode == "ignore":
                     print("    This script will ignore the note even if it arrives.")
+                elif mode == "weak":
+                    print("    This script will pass a sample test while missing an edge case.")
                 result = deliver(book, row, entry)
                 if mode != "late":
                     if result["state"] != "accepted":
@@ -118,10 +122,17 @@ def demo(entry, name, auto, mode):
             if (
                 not original
                 or extra != (mode == "pass")
-                or summary["check"]["state"] != ("pass" if mode == "pass" else "open")
+                or summary["check"]["state"] != ("pass" if mode in ("pass", "weak") else "open")
                 or summary["delivery"] != ("closed" if mode == "late" else "accepted")
             ):
                 raise RuntimeError("Unexpected demo result. No successful verification claimed.")
+            if mode == "weak":
+                print("    The named test passed on a sample. The independent check failed.")
+                print(
+                    "    The sample used LF. The old CSV uses CRLF."
+                    if name == "import"
+                    else "    The sample missed nested .scratch directories."
+                )
             if mode == "pass" and (
                 auto or input("\nEnter to change a watched file  ·  q to finish  › ").strip() == ""
             ):

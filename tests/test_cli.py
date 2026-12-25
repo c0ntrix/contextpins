@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 import shutil
 import stat
 import subprocess
@@ -34,7 +35,10 @@ class Commands(unittest.TestCase):
         self.home = self.temp / "home"
         self.home.mkdir()
         self.env = dict(
-            PATH="/usr/bin:/bin", HOME=str(self.home), CONTEXTPINS_HOME=str(self.state), LANG="en_US.UTF-8"
+            PATH="/usr/bin:/bin",
+            HOME=str(self.home),
+            CONTEXTPINS_HOME=str(self.state),
+            LANG="en_US.UTF-8",
         )
         self.target = Target(
             str(self.root), _identity(self.root), "socket", "server", str(uuid4()), str(uuid4()), 123
@@ -66,7 +70,10 @@ class Commands(unittest.TestCase):
 
     def test_repeatable_install_does_not_overwrite(self):
         one, two = self.temp / "my tools", self.temp / "elsewhere"
-        self.invoke("install", str(one))
+        result = self.invoke("install", str(one))
+        self.assertEqual(
+            shlex.split(result.split("Try the demo with ")[1]), [str(one / "contextpins"), "demo"]
+        )
         binary = one / "contextpins"
         self.assertTrue(binary.stat().st_mode & stat.S_IXUSR)
         self.invoke("install", str(two), entry=binary)
@@ -74,7 +81,9 @@ class Commands(unittest.TestCase):
         self.assertIn("Left untouched", self.invoke("install", str(two), exit=2))
         self.invoke("install-skill", entry=binary)
         skill = self.root / ".agents/skills/contextpins/SKILL.md"
-        self.assertEqual(skill.read_bytes(), (ENTRY.parent / "skills/contextpins/SKILL.md").read_bytes())
+        self.assertEqual(
+            skill.read_bytes(), (ENTRY.parent / "skills/contextpins/SKILL.md").read_bytes()
+        )
         skill.write_text("custom")
         self.invoke("install-skill", exit=2)
         self.assertEqual(skill.read_text(), "custom")
@@ -99,11 +108,13 @@ class Commands(unittest.TestCase):
         uid = item["id"]
         self.assertEqual(item["delivery"], "manual")
         self.assertEqual(item["check"]["state"], "open")
-        self.assertEqual(json.loads(self.invoke("status", "--json", root=self.temp)), [])
+        self.assertEqual(json.loads(self.invoke("status", "--json", root=self.home)), [])
         self.invoke("send", uid, exit=2)
         self.invoke("withdraw", uid, exit=2)
         self.invoke("record", uid, tid, "--watch", src.name)
-        self.assertIn("PASS ", self.invoke("status", uid[:8]))
+        self.assertEqual(
+            json.loads(self.invoke("status", uid[:8], "--json"))[0]["check"]["state"], "pass"
+        )
         src.write_text("data = 2\n")
         self.assertIn("STALE ", self.invoke("status"))
         self.invoke("record", uid, tid, "--watch", src.name, exit=1)
@@ -214,3 +225,162 @@ class Commands(unittest.TestCase):
         for t in ("\rname", "a\n", "\t", "a\x7f"):
             with self.assertRaises(ValueError):
                 normalize(t)
+
+    def test_pinned_input_survives_program_edits_but_not_fixture_changes(self):
+        fixture = self.root / "archive 2019.csv"
+        fixture.write_text("a;1")
+        (self.root / "importer.py").write_text("value = 1")
+        test = self.root / "test_import.py"
+        test.write_text(
+            "import unittest, importer\nfrom pathlib import Path\n"
+            "Path('imported').touch()\n"
+            "class Legacy(unittest.TestCase):\n"
+            "    def test_2019(self): self.assertEqual(Path('archive 2019.csv').read_text(), 'a;1')\n"
+        )
+        tid = "test_import.Legacy.test_2019"
+        self.assertIn(
+            "Test not found",
+            self.invoke("paste", "--test", tid.replace("2019", "2018"), "Old CSV", exit=2),
+        )
+        self.assertFalse((self.root / "imported").exists())
+        self.assertFalse(self.state.exists())
+        request = self.invoke(
+            "paste", "--test", tid, "--watch", "importer.py", "--fixture", fixture.name, "Old CSV"
+        )
+        command = shlex.split(request.splitlines()[-1])
+        self.assertEqual(command[:4], ["python3", "-I", str(ENTRY), "record"])
+        self.assertIn("--fixture-check=", request)
+        fixture.write_text("a;2")
+        self.assertIn("STALE", self.invoke(*command[3:], exit=1))
+        self.assertFalse((self.root / "imported").exists())
+        self.assertIn("STALE", self.invoke("status"))
+        fixture.write_text("a;1")
+        self.invoke(*command[3:])
+        self.assertEqual(json.loads(self.invoke("status", "--json"))[0]["check"]["state"], "pass")
+        fixture.write_text("a;2")
+        self.assertIn("STALE", self.invoke("status"))
+        self.invoke(*[a for a in command[3:] if not a.startswith("--fixture-check")], exit=1)
+        self.assertIn("INVALID", self.invoke("status"))
+
+    def test_fixture_with_agent_selected_source(self):
+        f = self.root / "old.txt"
+        f.write_text("a")
+        (self.root / "source.py").write_text("value = 'a'")
+        (self.root / "test_it.py").write_text(
+            "from pathlib import Path\nimport unittest, source\n"
+            "class Check(unittest.TestCase):\n"
+            "    def test_it(self): self.assertEqual(source.value,Path('old.txt').read_text())\n"
+        )
+        instruction = self.invoke("paste", "--fixture", "old.txt", "Old input still matters")
+        command = shlex.split(
+            instruction.splitlines()[-1]
+            .replace("TEST_ID", "test_it.Check.test_it")
+            .replace("SOURCE_FILE", "source.py")
+        )
+        self.invoke(*command[3:])
+        status = self.invoke("status")
+        self.assertIn("PASS   One named test passed.", status)
+        self.assertIn("Pinned input  old.txt", status)
+        self.assertIn("Watched  source.py  (agent-selected)", status)
+        self.assertEqual(status.count("old.txt"), 1)
+        f.write_text("b")
+        self.assertIn("STALE", self.invoke("status"))
+        f.unlink()
+        self.assertIn("missing", self.invoke(*command[3:], exit=1))
+        self.assertEqual(json.loads(self.invoke("status", "--json"))[0]["check"]["state"], "stale")
+
+    def test_project_local_storage_rejected(self):
+        self.env["CONTEXTPINS_HOME"] = str(self.root / ".private")
+        self.assertIn("outside", self.invoke("paste", "123", exit=2))
+        self.assertFalse((self.root / ".private").exists())
+        separate = self.temp / "other"
+        (separate / ".git").mkdir(parents=True)
+        self.env["CONTEXTPINS_HOME"] = str(separate / "notes")
+        self.assertIn("outside", self.invoke("paste", "123", exit=2))
+        self.assertFalse((separate / "notes").exists())
+
+    def test_home_path_in_command_is_private_and_quoted(self):
+        install = self.home / "an example 'with' spaces"
+        self.invoke("install", str(install))
+        body = self.invoke("paste", "compatibility", entry=install / "contextpins")
+        last = body.splitlines()[-1]
+        self.assertIn('"$HOME"/', last)
+        self.assertNotIn(str(self.home), last)
+        self.assertEqual(shlex.split(last)[2], "$HOME/" + install.name + "/contextpins")
+
+    def test_explicit_project_install_is_guarded(self):
+        target = self.temp / "another project"
+        self.invoke("install-skill", str(target), exit=2)
+        self.assertFalse(target.exists())
+        self.assertFalse((self.root / ".agents").exists())
+        target.mkdir()
+        self.invoke("install-skill", str(target))
+        self.assertTrue((target / ".agents/skills/contextpins/SKILL.md").is_file())
+        self.assertFalse((self.root / ".agents").exists())
+
+    def test_labels_are_local_display_hints(self):
+        socket = "/test/" + "a" * 16 + "-" + "1" * 12 + "-import_2019.sock"
+        name = session.label_for(socket)
+        self.assertEqual(name, "import_2019")
+        self.assertIn("[import_2019]", cli.target_label(replace(self.target, socket=socket)))
+        self.assertIsNone(session.label_for("copied.sock"))
+        for bad in ("..", "one/two", "\n", "z" * 25):
+            with self.assertRaises(ValueError):
+                session.start(self.root, label=bad)
+
+    def test_pasted_command_in_matching_copy_must_not_run_tests(self):
+        (self.root / "test_module.py").write_text(
+            "from pathlib import Path\nimport unittest\n"
+            "Path('imported').touch()\nclass Case(unittest.TestCase):\n"
+            "    def test_example(self): self.assertTrue(True)\n"
+        )
+        (self.root / "source.py").write_text("x = True\n")
+        cmd = shlex.split(
+            self.invoke(
+                "paste", "--test", "test_module.Case.test_example", "--watch", "source.py", "One"
+            ).splitlines()[-1]
+        )
+        copied = self.temp / "copied"
+        shutil.copytree(self.root, copied)
+        self.assertIn("another project", self.invoke(*cmd[3:], root=copied, exit=2))
+        self.assertFalse((copied / ".contextpins").exists())
+        self.assertFalse((copied / "imported").exists())
+        self.invoke(*cmd[3:])
+        self.assertTrue((self.root / "imported").exists())
+
+    def test_pinned_input_cannot_pose_as_source_via_hard_link(self):
+        fixture = self.root / "legacy.csv"
+        fixture.write_text("row")
+        alias = self.root / "other"
+        os.link(fixture, alias)
+        self.assertIn(
+            "separately",
+            self.invoke("paste", "--fixture", fixture.name, "--watch", alias.name, "One", exit=2),
+        )
+        (self.root / "test_csv.py").write_text(
+            "import unittest\nfrom pathlib import Path\n"
+            "Path('imported').touch()\nclass Case(unittest.TestCase):\n"
+            "    def test_data(self): self.assertTrue(True)\n"
+        )
+        msg = self.invoke(
+            "paste", "--fixture", fixture.name, "--test", "test_csv.Case.test_data", "One"
+        )
+        command = shlex.split(msg.splitlines()[-1].replace("SOURCE_FILE", alias.name))
+        self.assertIn("separately", self.invoke(*command[3:], exit=2))
+        self.assertFalse((self.root / "imported").exists())
+        self.assertEqual(json.loads(self.invoke("status", "--json"))[0]["check"]["state"], "invalid")
+        self.assertNotIn("PASS ", self.invoke("status"))
+
+    def test_shutdown_allows_server_to_remove_socket(self):
+        from unittest.mock import Mock
+
+        process = Mock()
+        process.poll.return_value = None
+        process.wait.side_effect = [subprocess.TimeoutExpired("owned", 1.5), 0]
+        session._close(process, server=True)
+        self.assertEqual(process.terminate.call_count, 2)
+        process.kill.assert_not_called()
+        done = Mock()
+        done.poll.return_value = 0
+        session._close(done, server=True)
+        done.terminate.assert_not_called()

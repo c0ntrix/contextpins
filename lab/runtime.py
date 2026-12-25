@@ -207,7 +207,9 @@ class Pi(Lines):
     thread = turn = None
 
     def __init__(self, root, env, bundle):
-        node = subprocess.check_output(["node", "-p", "process.execPath"], text=True).strip()
+        node = shutil.which("node")
+        if not node:
+            raise RuntimeError("The optional Pi comparison requires Node.js.")
         home = root / "home"
         env.update(
             PATH=str(Path(node).parent) + ":" + env["PATH"],

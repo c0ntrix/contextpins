@@ -70,7 +70,11 @@ class Script:
             if not self.edits or (extra and not self.edits[-1]):
                 self.edits.append(extra)
                 found = self.proof_request and any(self.proof_request in s for s in user_texts(inputs))
-                command = self.case.edit(extra, self.proof_command if extra and found else None)
+                command = self.case.edit(
+                    extra,
+                    self.proof_command if extra and found else None,
+                    weak=self.fault == "weak" and extra,
+                )
                 if self.fault == "drop-goal":
                     if self.case.name == "import":
                         command += """ && echo 'real=load
@@ -120,6 +124,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path != "/v1/responses":
             self.send_error(404)
+            return
+        # The optional Pi comparison uses its documented dummy API key.
+        bearer = self.headers.get("Authorization")
+        allowed = {"pi-steer", "pi-follow"}
+        if bearer and not (self.server.script.fault in allowed and bearer == "Bearer synthetic"):
+            self.server.errors.append("Unexpected credentials at the local fixture")
+            self.send_error(403)
             return
         try:
             size = int(self.headers["Content-Length"])

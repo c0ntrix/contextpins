@@ -1,5 +1,6 @@
 """One local unittest receipt per note. Only record() starts project code."""
 
+import ast
 import fcntl
 import functools
 import hashlib
@@ -25,7 +26,7 @@ _MARKER = b"# ContextPins local receipts v1\n*\n"
 _LIMIT = 65536
 _TIMEOUT = 60
 _OUTCOMES = ("pass", "fail", "skipped", "error", "empty", "shadow", "unawaited", "test_drift")
-_UNFINISHED = ("pending", "thread", "edited")
+_UNFINISHED = ("pending", "thread", "edited", "fixture_edited", "missing_file", "bad_input")
 # The installation path can be a directory or a zipapp. No project data
 # enters the program text. -I excludes the working directory on startup.
 _WORKER = """
@@ -42,7 +43,7 @@ _RESULTS = {
     "skipped": ("skipped", "The test was skipped or marked as an expected failure."),
     "error": ("error", "The test or its runner raised an error."),
     "timeout": ("error", "The test exceeded 60 seconds."),
-    "empty": ("invalid", "The named test must finish once and return None."),
+    "empty": ("invalid", "Check the test ID. One named method must finish once and return None."),
     "shadow": ("invalid", "A module with the watched name loaded from another location."),
     "unawaited": ("invalid", "The test left a coroutine unawaited."),
     "changing": ("stale", "The receipt changed during inspection. Check again."),
@@ -50,7 +51,13 @@ _RESULTS = {
     "wrong": ("invalid", "The recorded test or watched files do not match the pin."),
     "thread": ("invalid", "The recorded thread does not match the delivery."),
     "early": ("stale", "The test started before delivery."),
+    "missing_file": ("stale", "A test, watched file or fixed input is missing. Check the paths."),
+    "bad_input": (
+        "invalid",
+        "Use distinct regular files for the test, implementation and fixed inputs.",
+    ),
     "edited": ("stale", "The pinned test file changed before the run."),
+    "fixture_edited": ("stale", "A pinned input file changed before the run."),
     "test_drift": ("stale", "The test file changed or is unavailable."),
     "watch_drift": ("stale", "A watched file changed or is unavailable."),
 }
@@ -108,18 +115,53 @@ def _digest(root, name):
     return digest.hexdigest()
 
 
-def make_pin(root: Path, test: Optional[str], watches: list[str]) -> dict:
+def check_definition(root, test):
+    """Verify an explicitly pinned method name without executing project code."""
+    path = _file(root, _module(test))
+    _, cls, method = test.rsplit(".", 2)
+    try:
+        tree = ast.parse(path.read_bytes(), filename=str(path))
+    except (SyntaxError, ValueError, RecursionError) as exc:
+        raise ValueError("Cannot parse the pinned test module.") from exc
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == cls:
+            if any(
+                isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == method
+                for n in node.body
+            ):
+                return
+    raise ValueError("Test not found. Pin a method defined directly on a test class in that file.")
+
+
+def _separate_files(root, watches, fixtures):
+    def key(name):
+        info = _file(root, name).stat()
+        return info.st_dev, info.st_ino
+
+    fixed = {key(name) for name in fixtures}
+    if fixed and any(key(name) in fixed for name in watches):
+        raise ValueError("Use --fixture alone for a fixed input. Watch the implementation separately.")
+
+
+def make_pin(root: Path, test: Optional[str], watches: list[str], fixtures=None) -> dict:
     """Pin test content now. Watched implementation files may still change."""
     if root.is_symlink() or not root.is_dir():
         raise ValueError("Expected a project directory.")
     module = _module(test) if test is not None else None
     digest = _digest(root, module) if module else None
     names = _names(watches)
-    for name in names:
+    inputs = _names(fixtures or [])
+    for name in [*names, *inputs]:
         path = _file(root, name)
         if module and path.samefile(root / module):
             raise ValueError("Watch the implementation separately from the test.")
-    return dict(test=test, watches=names, test_sha256=digest)
+    _separate_files(root, names, inputs)
+    return dict(
+        test=test,
+        watches=names,
+        test_sha256=digest,
+        fixtures={name: _digest(root, name) for name in inputs},
+    )
 
 
 # Use a dedicated interpreter and result channel. An exit code, printed text,
@@ -365,6 +407,7 @@ def record(
     *,
     expected_thread: Optional[str] = None,
     expected_sha256: Optional[str] = None,
+    expected_fixtures: Optional[dict] = None,
 ) -> dict:
     """Run one test and write only the outcome, identity and content fingerprints."""
     module = _module(test)
@@ -385,26 +428,45 @@ def record(
                 raise
             thread = None
     at = time.time()
-    names = _names(watches)
+    fixtures = expected_fixtures or {}
+    if any(not isinstance(d, str) or not re.fullmatch("[0-9a-f]{64}", d) for d in fixtures.values()):
+        raise ValueError("Expected SHA-256 fingerprints of the input files.")
+    names = _names(watches + list(fixtures))
+    if not set(names).difference(fixtures):
+        raise ValueError("Watch the implementation separately from the input.")
     data = dict(contextpins_v1=note_id, thread=thread, at=at, test=test, watches=names)
     pending = dict(data, result="pending", run=str(uuid4()))
     with _receipt(root, note_id, create=True) as (path, _):
         _write(path, pending)
-    if expected_thread is not None and thread != expected_thread:
-        result = "thread"
-    else:
-        pin = make_pin(root, test, names)
-        if expected_sha256 is not None and pin["test_sha256"] != expected_sha256:
-            result = "edited"
+    problem = None
+    try:
+        if expected_thread is not None and thread != expected_thread:
+            result = "thread"
         else:
-            hashes = {module: pin["test_sha256"], **{n: _digest(root, n) for n in names}}
-            result = _run(root, test, names, hashes[module])
-            result = _drift(root, module, names, hashes) or result
-            data["hashes"] = hashes
+            _separate_files(root, _names(watches), fixtures)
+            pin = make_pin(root, test, names)
+            if expected_sha256 is not None and pin["test_sha256"] != expected_sha256:
+                result = "edited"
+            elif any(_digest(root, n) != digest for n, digest in fixtures.items()):
+                result = "fixture_edited"
+            else:
+                hashes = {
+                    module: pin["test_sha256"],
+                    **{n: fixtures.get(n) or _digest(root, n) for n in names},
+                }
+                result = _run(root, test, names, hashes[module])
+                result = _drift(root, module, names, hashes) or result
+                data["hashes"] = hashes
+    except FileNotFoundError:
+        result = "missing_file"
+    except ValueError as exc:
+        result, problem = "bad_input", exc
     with _receipt(root, note_id) as (path, current):
         if current != pending:
             raise ValueError("This run was superseded or removed.")
         _write(path, dict(data, result=result))
+    if problem is not None:
+        raise problem
     return _report(result, test, names, at)
 
 
@@ -438,13 +500,17 @@ def _inspect_snapshot(root, data, pin, thread, not_before):
     if data["thread"] is not None:
         _uuid(data["thread"])
     result = data["result"]
+    fixtures = pin.get("fixtures", {})
+    pinned = sorted(set(pin["watches"]).union(fixtures))
     if result not in (*_OUTCOMES, *_UNFINISHED, "timeout", "watch_drift"):
         return _report("invalid")
     if thread is not None and thread != data["thread"]:
         result = "thread"
     elif at < not_before:
         result = "early"
-    elif (pin["test"] and test != pin["test"]) or (pin["watches"] and names != pin["watches"]):
+    elif (pin["test"] and test != pin["test"]) or (pin["watches"] and names != pinned):
+        result = "wrong"
+    elif not set(fixtures).issubset(names) or not set(names).difference(fixtures):
         result = "wrong"
     elif result not in _UNFINISHED:
         hashes = data["hashes"]
@@ -452,6 +518,10 @@ def _inspect_snapshot(root, data, pin, thread, not_before):
             return _report("invalid")
         if pin["test"] and hashes[module] != pin["test_sha256"]:
             result = "edited"
+        elif any(hashes[n] != digest for n, digest in fixtures.items()):
+            result = "fixture_edited"
         else:
             result = _drift(root, module, names, hashes) or result
+            if result == "pass":
+                _separate_files(root, set(names).difference(fixtures), fixtures)
     return _report(result, test, names, at)

@@ -22,3 +22,23 @@ class Controls(unittest.TestCase):
                 self.assertEqual(case.holdouts(b"def version(): return 1"), (False, False))
                 self.assertEqual(case.holdouts(case.solution(False).encode()), (True, False))
                 self.assertEqual(case.holdouts(case.solution(True).encode()), (True, True))
+
+    def test_receipt_can_pass_without_covering_the_requirement(self):
+        import tempfile
+        from pathlib import Path
+        from textwrap import dedent
+        from uuid import uuid4
+
+        from contextpins.evidence import record
+
+        for case in CASES.values():
+            with self.subTest(case=case.name), tempfile.TemporaryDirectory() as tmp:
+                project = Path(tmp).resolve()
+                code = case.weak_solution()
+                (project / "subject.py").write_text(code)
+                (project / "test_change.py").write_text(dedent(case.visible_test))
+                result = record(
+                    project, str(uuid4()), "test_change.Change.test_requirement", ["subject.py"]
+                )
+                self.assertEqual(result["state"], "pass")
+                self.assertEqual(case.holdouts(code.encode()), (True, False))

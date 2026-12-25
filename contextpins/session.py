@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -46,12 +47,36 @@ def discover(root, explicit=None, shared=False, *, skipped=None):
     return sorted(targets, key=lambda t: (t.started, t.key))
 
 
-def start(root):
+def label_for(socket):
+    match = re.fullmatch(r"[a-f0-9]{16}-[a-f0-9]{12}-([a-zA-Z0-9_-]{1,24})\.sock", Path(socket).name)
+    return match[1] if match else None
+
+
+def _close(process, *, server=False):
+    """Reap only this launcher's own children, even while a turn is draining."""
+    if process is None or process.poll() is not None:
+        return
+    for grace in (1.5, 3.5) if server else (5,):
+        process.terminate()
+        try:
+            process.wait(timeout=grace)
+            return
+        except subprocess.TimeoutExpired:
+            # A second TERM lets Codex stop draining and remove its socket.
+            continue
+    process.kill()
+    process.wait()
+
+
+def start(root, label=None):
+    if label is not None and not re.fullmatch(r"[a-zA-Z0-9_-]{1,24}", label):
+        raise ValueError("Choose a short label with 1–24 letters, numbers, dashes or underscores.")
     codex = shutil.which("codex")
     if not codex:
         raise ValueError("Codex CLI is required for a live session. Install it separately.")
     base = private_dir(private_dir(home()) / "sessions")
-    sock = base / f"{_prefix(root)}-{uuid4().hex[:12]}.sock"
+    suffix = "-" + label if label else ""
+    sock = base / f"{_prefix(root)}-{uuid4().hex[:12]}{suffix}.sock"
     address = "unix://" + str(sock)
     # No bootstrap, daemon replacement, remote control, new prompt or auth override.
     server = subprocess.Popen(
@@ -77,6 +102,8 @@ def start(root):
         endpoint(sock)
         with Client(sock):
             pass
+        if label:
+            print(f"Session [{label}]")
         print("Open a second terminal here and run contextpins note while Codex works.", flush=True)
         ui = subprocess.Popen([codex, "--remote", address, "-C", str(root)], cwd=root)
         while True:
@@ -87,15 +114,16 @@ def start(root):
                 if ui.poll() is not None:
                     return ui.returncode
     finally:
-        for sig, old in previous.items():
-            signal.signal(sig, old)
-        for process in (ui, server):
-            if process and process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
-        if sock.is_symlink() and not sock.exists():
-            sock.unlink(missing_ok=True)
+        previous[signal.SIGINT] = signal.getsignal(signal.SIGINT)
+        for sig in previous:
+            signal.signal(sig, signal.SIG_IGN)
+        try:
+            try:
+                _close(ui)
+            finally:
+                _close(server, server=True)
+            if sock.is_symlink() and not sock.exists():
+                sock.unlink(missing_ok=True)
+        finally:
+            for sig, old in previous.items():
+                signal.signal(sig, old)

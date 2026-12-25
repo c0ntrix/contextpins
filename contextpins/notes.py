@@ -27,11 +27,15 @@ STATES = {
 
 
 def home():
-    return (
-        Path(os.environ.get("CONTEXTPINS_HOME") or Path.home() / ".local/state/contextpins")
-        .expanduser()
-        .absolute()
-    )
+    custom = os.environ.get("CONTEXTPINS_HOME")
+    path = Path(custom or Path.home() / ".local/state/contextpins").expanduser().absolute()
+    if custom:
+        resolved = path.resolve()
+        if resolved.is_relative_to(Path.cwd().resolve()) or any(
+            (p / ".git").exists() for p in (resolved, *resolved.parents)
+        ):
+            raise ValueError("Keep CONTEXTPINS_HOME outside your project and other Git checkouts.")
+    return path
 
 
 def private_dir(path):
@@ -115,7 +119,7 @@ class Book:
         # uncertain response, a process restart or a test-file edit.
         # Two socket aliases to the same turn still describe a single send.
         scope = [binding[k] for k in ("root", "folder_id", "thread", "turn")] if binding else None
-        fields = [scope, text, pin["test"], pin["watches"]]
+        fields = [scope, text, pin["test"], pin["watches"], sorted(pin.get("fixtures", {}))]
         key = (
             hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest() if binding else None
         )
@@ -187,21 +191,35 @@ class Book:
         return retained
 
 
-def recorder(entry, uid, test, watches, *, root=None, thread=None, sha=None):
+def project_key(root, uid):
+    """Make an accidental paste into a different checkout fail before test import."""
+    data = json.dumps([str(root.resolve()), _identity(root), uid]).encode()
+    return hashlib.sha256(data).hexdigest()[:24]
+
+
+def recorder(entry, uid, test, watches, *, root=None, thread=None, sha=None, fixtures=None):
     """Produce a command for the agent, never a command to run from status."""
     script = Path(entry).resolve()
     if not str(script).isprintable():
         raise ValueError("Use an installation path without control characters.")
     if root and script.is_relative_to(root):
-        script = "./" + str(script.relative_to(root))
-    cmd = ["python3", "-I", str(script), "record", uid, test]
+        location = shlex.quote("./" + str(script.relative_to(root)))
+    elif script.is_relative_to(Path.home()):
+        location = '"$HOME"/' + shlex.quote(str(script.relative_to(Path.home())))
+    else:
+        location = shlex.quote(str(script))
+    cmd = ["record", uid, test]
+    if root:
+        cmd.append("--project-key=" + project_key(root, uid))
     if thread:
         cmd.append("--expect-thread=" + thread)
     if sha:
         cmd.append("--test-sha256=" + sha)
     for name in watches:
         cmd.append("--watch=" + name)
-    return shlex.join(cmd)
+    for name, digest in (fixtures or {}).items():
+        cmd.append("--fixture-check=" + digest + ":" + name)
+    return "python3 -I " + location + " " + shlex.join(cmd)
 
 
 def compose(row, entry):
@@ -214,20 +232,23 @@ def compose(row, entry):
         root=Path(row["root"]),
         thread=(row["binding"] or {}).get("thread"),
         sha=pin["test_sha256"],
+        fixtures=pin.get("fixtures"),
     )
     instructions = []
     if not pin["test"]:
         instructions.append("replace TEST_ID with one focused unittest (module.Class.test_method)")
     if not pin["watches"]:
-        instructions.append("replace SOURCE_FILE with the relative implementation path")
+        instructions.append(
+            "replace SOURCE_FILE with the implementation path, repeating --watch for other relevant source and input files"
+        )
     how = ("Please " + " and ".join(instructions) + ". ") if instructions else ""
     return (
-        "Additional context for this task. Finish the current safe step and keep the original goal.\n"
+        "Additional context. Finish the current safe step and keep the original goal.\n"
         + row["text"]
         + "\n"
-        "Verify both. For this addition, run the following in the project root within existing permissions. "
+        "Check both goals. For this addition, run in the project root within current permissions. "
         + how
-        + "If unsuitable, report the gap. Include results in your normal final answer.\n"
+        + "Report both results or gaps in your final answer.\n"
         + check
     )
 
@@ -268,9 +289,7 @@ def report(row):
         raise ValueError("The original project directory changed.")
     pin = row["pin"]
     binding = row["binding"] or {}
-    check = dict(
-        state="open", detail="No test requested yet.", test=pin["test"], watches=pin["watches"]
-    )
+    check = dict(state="open", detail="No test recorded.", test=pin["test"], watches=pin["watches"])
     if row["state"] in ("accepted", "unknown", "manual"):
         check = evidence.inspect_receipt(
             Path(row["root"]), row["id"], pin, binding.get("thread"), row["attempted"] or row["created"]
@@ -285,5 +304,8 @@ def report(row):
         check=check,
         selection="pinned" if pin["test"] and check.get("test") == pin["test"] else "agent-selected",
         pinned_test=pin["test"],
-        pinned_watches=pin["watches"],
+        pinned_watches=sorted(set(pin["watches"]).union(pin.get("fixtures", {})))
+        if pin["watches"]
+        else [],
+        fixtures=sorted(pin.get("fixtures", {})),
     )

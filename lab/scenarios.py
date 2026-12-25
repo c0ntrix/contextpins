@@ -60,9 +60,18 @@ class Case:
     def solution(self, extra):
         return "def version(): return 1\n" + dedent(self.extra_code if extra else self.base_code)
 
-    def edit(self, extra, proof_command=None):
+    def weak_solution(self):
+        """A narrow sample can pass while the real requirement is still broken."""
+        code = self.solution(True)
+        if self.name == "import":
+            # The sample has LF line endings. The hidden file has CRLF.
+            return code.replace('startswith("Konto;Betrag")', 'startswith("Konto;Betrag\\n")')
+        # The sample has a top-level scratch directory. The hidden one is nested.
+        return code.replace("parts[:-1]", "parts[:1]")
+
+    def edit(self, extra, proof_command=None, *, weak=False):
         # The scripted model emits a real shell edit. Only its decision is simulated.
-        files = {"subject.py": self.solution(extra)}
+        files = {"subject.py": self.weak_solution() if weak else self.solution(extra)}
         if extra:
             files["test_change.py"] = dedent(self.visible_test)
         code = (
