@@ -435,6 +435,51 @@ class Commands(unittest.TestCase):
         self.assertTrue((target / ".agents/skills/contextpins/SKILL.md").is_file())
         self.assertFalse((self.root / ".agents").exists())
 
+    def test_title_and_session_label_cannot_share_the_same_slot(self):
+        socket = "/test/" + "a" * 16 + "-" + "1" * 12 + "-reports.sock"
+        job = replace(self.target, title="Résumé", socket=socket)
+        plain = replace(self.target, title="[reports] Résumé")
+        self.assertNotEqual(
+            cli.target_label(job).splitlines()[0], cli.target_label(plain).splitlines()[0]
+        )
+        self.assertIn("[reports] Résumé", cli.target_label(plain))
+        self.assertIn("Job [reports]", cli.target_label(job))
+
+    def test_distinguish_one_comma_in_a_path_from_two_file_names(self):
+        for name in ("a.py", "b.py", "a.py, b.py"):
+            (self.root / name).write_text("# code")
+        records = []
+        for paths in (["a.py", "b.py"], ["a.py, b.py"]):
+            line = self.invoke("paste", *("--watch=" + p for p in paths), "Keep it.")
+            args = shlex.split(line.splitlines()[-1])
+            uid = args[4]
+            self.assertEqual([x[8:] for x in args if x.startswith("--watch=")], paths)
+            info = json.loads(self.invoke("status", uid, "--json"))[0]
+            self.assertEqual(info["pinned_watches"], paths)
+            status = self.invoke("status", uid)
+            records.append(next(s for s in status.splitlines() if "Watched" in s))
+        self.assertNotEqual(*records)
+        self.assertIn('"a.py, b.py"', records[1])
+
+    def test_unicode_test_id_is_visible_and_transmitted_unchanged(self):
+        name = "test_total\ufe0f"
+        test = "test_check.Price." + name
+        (self.root / "watch.py").write_text("# example")
+        (self.root / "test_check.py").write_text(
+            "import unittest\nclass Price(unittest.TestCase):\n"
+            "    def test_total(self): self.fail()\n"
+            f"    def {name}(self): self.assertTrue(True)\n"
+        )
+        line = self.invoke("paste", "--test", test, "--watch", "watch.py", "Keep both.")
+        args = shlex.split(line.splitlines()[-1])
+        self.assertEqual(args[5], test)
+        recorded = self.invoke(*args[3:])
+        self.assertIn("PASS", recorded)
+        self.assertIn(r"test_total\ufe0f", recorded)
+        self.assertIn(r"test_total\ufe0f", self.invoke("status", args[4]))
+        info = json.loads(self.invoke("status", args[4], "--json"))[0]
+        self.assertEqual(info["check"]["test"], test)
+
     def test_labels_are_local_display_hints(self):
         socket = "/test/" + "a" * 16 + "-" + "1" * 12 + "-import_2019.sock"
         name = session.label_for(socket)

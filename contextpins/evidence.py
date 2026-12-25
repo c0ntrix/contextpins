@@ -97,12 +97,28 @@ _RESULTS = {
 }
 
 
+def display_name(value):
+    """Distinguish delimiters and hidden characters without altering actual paths or test IDs."""
+    text = str(value)
+    if not text.isprintable():
+        return json.dumps(text)
+    if not text.isascii():
+        return f"{json.dumps(text, ensure_ascii=False)} [{json.dumps(text)}]"
+    if not text or text.strip() != text or any(c in text for c in ',"\\'):
+        return json.dumps(text)
+    return text
+
+
+def display_names(names):
+    return ", ".join(display_name(name) for name in names)
+
+
 def _report(result, test=None, watches=None, at=None, changed=None):
     state, detail = _RESULTS[result]
     report = dict(state=state, detail=detail, test=test, watches=watches or [], at=at)
     if changed:
         report["changed_or_missing"] = changed
-        report["detail"] = "Changed or unavailable  " + ", ".join(changed)
+        report["detail"] = "Changed or unavailable  " + display_names(changed)
     return report
 
 

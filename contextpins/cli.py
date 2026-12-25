@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import VERSION, evidence, session
+from .evidence import display_name, display_names
 from .install import install, install_skill
 from .notes import STATES, Book, compose, deliver, home, project_key, report
 from .transport import Unavailable
@@ -32,10 +33,8 @@ def local_name(value):
 def target_label(target):
     title = clean(target.title)[:75] or "Untitled task"
     label = session.label_for(target.socket)
-    if label:
-        title = f"[{label}] {title}"
     return (
-        f"{title}  ·  started {stamp(target.started)}\n"
+        f"Job [{label or '—'}]   {title}  ·  started {stamp(target.started)}\n"
         f"  Thread {target.thread}\n  Turn   {target.turn}\n  Target {target.key}"
     )
 
@@ -44,13 +43,13 @@ def show(item, *, job="", digits=8):
     check = item["check"]
     local = item.get("local_check")
     note_id = item["id"][:digits]
-    prefix = f"{job}  " if job.startswith("[") else ""
+    prefix = f"Job {job}  ·  " if item["turn"] and job else ""
     print(f"\n{note_id}   {prefix}{clean(item['note'])}")
     if item["turn"]:
         print(f"  Thread …{item['thread'][-8:]}   Turn …{item['turn'][-8:]}   {stamp(item['created'])}")
     print("  " + STATES[item["delivery"]])
     if item["fixtures"]:
-        print("  Pinned input  " + ", ".join(clean(x) for x in item["fixtures"]))
+        print("  Pinned input  " + display_names(item["fixtures"]))
     if item["delivery"] == "draft":
         print(f"  contextpins send {note_id}   ·   contextpins withdraw {note_id}")
     if item["delivery"] in ("closed", "rejected", "draft"):
@@ -59,28 +58,24 @@ def show(item, *, job="", digits=8):
         print("  Original recording")
     print(f"  {check['state'].upper()}   {clean(check['detail'])}")
     if check.get("test"):
-        print(f"  {clean(check['test'])}  ({item['selection']})")
+        print(f"  {display_name(check['test'])}  ({item['selection']})")
     if item["pinned_test"] and item["pinned_test"] != check.get("test"):
-        print("  Expected test  " + clean(item["pinned_test"]))
+        print("  Expected test  " + display_name(item["pinned_test"]))
     watches = [x for x in check.get("watches", []) if x not in item["fixtures"]]
     pinned_sources = [x for x in item["pinned_watches"] if x not in item["fixtures"]]
     if watches:
         pinned = pinned_sources == watches
-        print(
-            "  Watched  "
-            + ", ".join(clean(x) for x in watches)
-            + ("  (pinned)" if pinned else "  (unpinned)")
-        )
+        print("  Watched  " + display_names(watches) + ("  (pinned)" if pinned else "  (unpinned)"))
     if pinned_sources and pinned_sources != watches:
-        print("  Expected files  " + ", ".join(clean(x) for x in pinned_sources))
+        print("  Expected files  " + display_names(pinned_sources))
     if check.get("at"):
         print("  Checked  " + stamp(check["at"]))
     if local:
         print("  Local recheck" + ("  " + stamp(local["at"]) if local.get("at") else ""))
         print(f"  {local['state'].upper()}   {clean(local['detail'])}")
         if local.get("test"):
-            print("  " + clean(local["test"]))
-            print("  Files  " + ", ".join(clean(x) for x in local["watches"]))
+            print("  " + display_name(local["test"]))
+            print("  Files  " + display_names(local["watches"]))
 
 
 def show_notes(rows, items, *, digits=8):
@@ -239,15 +234,15 @@ def _recheck(book, root, row, *, demo=False):
     )
     plan = evidence.recheck_plan(*args)
     pin = plan.pin
-    print("Project  " + clean(root))
+    print("Project  " + display_name(root))
     print(f"Note     {book.short_id(row)}   " + clean(row["text"]))
-    print("Test     " + clean(pin["test"]))
+    print("Test     " + display_name(pin["test"]))
     path, line, _ = plan.location
-    print(f"Source   {clean(path)}:{line}")
+    print(f"Source   {display_name(path)}:{line}")
     for name in pin["watches"]:
-        print("Watch    " + clean(name))
+        print("Watch    " + display_name(name))
     for name in pin["fixtures"]:
-        print("Input    " + clean(name))
+        print("Input    " + display_name(name))
     print("This runs project code with your permissions and saves a separate local result.")
     print("Delivery and the original recording stay unchanged. No message will be sent.")
     confirm = "Run this trusted test? [y/N] "
@@ -322,7 +317,7 @@ def run(args, entry):
             expected_sha256=args.test_sha256,
             expected_fixtures=fixtures,
         )
-        print("Test run ", result["state"].upper(), clean(args.test), result["detail"])
+        print("Test run ", result["state"].upper(), display_name(args.test), result["detail"])
         print("This is a test result only. Use contextpins status to verify the note and files.")
         return 0 if result["state"] == "pass" else 1
     if cmd in ("targets", "note"):
@@ -352,14 +347,14 @@ def run(args, entry):
                     )
                 )
             else:
-                print(f"{clean(root)}   ·   {len(candidates)} eligible running task(s)")
+                print(f"{display_name(root)}   ·   {len(candidates)} eligible running task(s)")
                 for t in candidates:
                     print(target_label(t))
             return 0
     if cmd in ("note", "paste"):
         manual = cmd == "paste"
         target = None if manual else _choose(candidates, args.target)
-        print("Project  " + clean(root))
+        print("Project  " + display_name(root))
         if manual:
             print("Manual paste only. You choose the thread. Check that the turn is still active.")
         else:
@@ -390,7 +385,7 @@ def run(args, entry):
     if cmd in ("status", "recheck") and not (home() / "notes.sqlite3").exists():
         if args.id is not None:
             raise ValueError("No matching note in this project.")
-        print("[]" if args.json else f"{clean(root)}   ·   0 local note(s)")
+        print("[]" if args.json else f"{display_name(root)}   ·   0 local note(s)")
         return 0
     with Book() as book:
         rows = book.items(root, args.id)
@@ -399,7 +394,7 @@ def run(args, entry):
             if args.json:
                 print(json.dumps(items))
             else:
-                print(f"{clean(root)}   ·   {len(rows)} local note(s)")
+                print(f"{display_name(root)}   ·   {len(rows)} local note(s)")
                 show_notes(rows, items, digits=max(8, len(args.id or "")))
                 if any(
                     c and c["state"] == "pass" for i in items for c in (i["check"], i["local_check"])
