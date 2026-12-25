@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the installed ContextPins in independent PTYs using only the local tui_probe fixture.
 
-Requires Codex CLI 0.178.0, Python 3.9+, POSIX ptys, pgrep and ps. All sessions,
+Requires Codex CLI 0.178.0 or 0.180.0, Python 3.9+, POSIX ptys, pgrep and ps. All sessions,
 prompts and response streams are synthetic. Prints redacted JSON counts and timings.
 """
 
@@ -26,7 +26,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
-PROJECT = HERE.parents[1] if (HERE / "tui_probe.py").exists() else HERE.parents[1] / "project"
+PROJECT = HERE.parents[1]
 sys.path.insert(0, str(PROJECT / "lab/independent"))
 import tui_probe as fixture  # noqa: E402
 
@@ -38,7 +38,7 @@ QUERIES = (
     (b"]10;?", b"\x1b]10;rgb:ffff/ffff/ffff\x1b\\"),
 )
 CASES = ("note", "draft", "late", "late-draft", "duplicate", "two")
-PROMPT = b"AKTEST$ "
+PROMPT = b"PINTEST$ "
 
 
 class Terminal:
@@ -166,7 +166,7 @@ class Product(fixture.Trial):
             CONTEXTPINS_HOME=str(state),
             PATH=os.pathsep.join((str(installed), str(binaries), self.env["PATH"])),
             PS1=PROMPT.decode(),
-            PS2="AKMORE> ",
+            PS2="PINMORE> ",
         )
         self.binary = str(installed / "contextpins")
         self.jobs = [self]
@@ -338,7 +338,7 @@ class Product(fixture.Trial):
             version = subprocess.check_output(
                 [self.codex, "--version"], env=self.env, cwd=self.work, text=True, timeout=5
             ).strip()
-            if version != "codex-cli 0.178.0":
+            if version not in ("codex-cli 0.178.0", "codex-cli 0.180.0"):
                 raise RuntimeError("unexpected CLI version")
             self.stage = "install"
             subprocess.run(
@@ -372,11 +372,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cases", choices=CASES, nargs="+", default=CASES)
     parser.add_argument("--repeat", type=int, default=1)
-    parser.add_argument("--scratch", type=Path, default=HERE)
+    parser.add_argument("--scratch", type=Path, default=None)
     args = parser.parse_args()
     codex = shutil.which("codex")
     if not codex or args.repeat < 1 or not Path("/usr/bin/pgrep").exists():
-        parser.error("Provide codex-cli 0.178.0, pgrep and a positive repeat count")
+        parser.error("Provide codex-cli 0.178.0 or 0.180.0, pgrep and a positive repeat count")
     failed = False
     for run in range(1, args.repeat + 1):
         for case in args.cases:

@@ -1,0 +1,498 @@
+{
+  "trials": 36,
+  "failures": 0,
+  "traces": [
+    {
+      "codex": "0.180.0",
+      "delivery": "accepted",
+      "error": null,
+      "explicit": [
+        [
+          "turn",
+          1
+        ]
+      ],
+      "fresh": [
+        [
+          "turn",
+          0
+        ]
+      ],
+      "initial": [
+        [
+          "turn",
+          0
+        ],
+        [
+          "mid_turn",
+          0
+        ],
+        [
+          "turn",
+          1
+        ]
+      ],
+      "kind": "auto",
+      "problems": [],
+      "quiet": true,
+      "rejection": null,
+      "resumed": 1,
+      "saved": 1,
+      "status": "completed",
+      "writes": 1,
+      "trials": 3
+    },
+    {
+      "codex": "0.180.0",
+      "delivery": "accepted",
+      "error": null,
+      "explicit": [
+        [
+          "turn",
+          1
+        ]
+      ],
+      "fresh": [
+        [
+          "turn",
+          0
+        ]
+      ],
+      "initial": [
+        [
+          "turn",
+          0
+        ],
+        [
+          "mid_turn",
+          0
+        ],
+        [
+          "turn",
+          0
+        ],
+        [
+          "turn",
+          1
+        ]
+      ],
+      "kind": "deferred",
+      "problems": [],
+      "quiet": true,
+      "rejection": null,
+      "resumed": 1,
+      "saved": 1,
+      "status": "completed",
+      "writes": 1,
+      "trials": 3
+    },
+    {
+      "codex": "0.180.0",
+      "delivery": "accepted",
+      "error": "usageLimitExceeded",
+      "explicit": [
+        [
+          "pre_turn",
+          1
+        ],
+        [
+          "turn",
+          1
+        ]
+      ],
+      "fresh": [
+        [
+          "turn",
+          0
+        ]
+      ],
+      "initial": [
+        [
+          "turn",
+          0
+        ],
+        [
+          "mid_turn",
+          0
+        ]
+      ],
+      "kind": "http429",
+      "problems": [],
+      "quiet": true,
+      "rejection": null,
+      "resumed": 1,
+      "saved": 1,
+      "status": "failed",
+      "writes": 1,
+      "trials": 3
+    },
+    {
+      "codex": "0.180.0",
+      "delivery": "accepted",
+      "error": null,
+      "explicit": [
+        [
+          "pre_turn",
+          0
+        ],
+        [
+          "turn",
+          0
+        ]
+      ],
+      "fresh": [
+        [
+          "turn",
+          0
+        ]
+      ],
+      "initial": [
+        [
+          "turn",
+          0
+        ],
+        [
+          "mid_turn",
+          0
+        ]
+      ],
+      "kind": "interrupt",
+      "problems": [],
+      "quiet": true,
+      "rejection": null,
+      "resumed": 0,
+      "saved": 0,
+      "status": "interrupted",
+      "writes": 1,
+      "trials": 3
+    },
+    {
+      "codex": "0.180.0",
+      "delivery": "accepted",
+      "error": null,
+      "explicit": [
+        [
+          "turn",
+          1
+        ]
+      ],
+      "fresh": [
+        [
+          "turn",
+          0
+        ]
+      ],
+      "initial": [
+        [
+          "turn",
+          0
+        ],
+        [
+          "mid_turn",
+          0
+        ],
+        [
+          "turn",
+          1
+        ]
+      ],
+      "kind": "interrupt-after",
+      "problems": [],
+      "quiet": true,
+      "rejection": null,
+      "resumed": 1,
+      "saved": 1,
+      "status": "interrupted",
+      "writes": 1,
+      "trials": 3
+    },
+    {
+      "codex": "0.180.0",
+      "delivery": "rejected",
+      "error": null,
+      "explicit": [
+        [
+          "turn",
+          0
+        ]
+      ],
+      "fresh": [
+        [
+          "turn",
+          0
+        ]
+      ],
+      "initial": [
+        [
+          "turn",
+          0
+        ],
+        [
+          "standalone_turn",
+          0
+        ]
+      ],
+      "kind": "manual",
+      "problems": [],
+      "quiet": true,
+      "rejection": -32600,
+      "resumed": 0,
+      "saved": 0,
+      "status": "completed",
+      "writes": 1,
+      "trials": 3
+    },
+    {
+      "codex": "0.180.0",
+      "delivery": "none",
+      "error": null,
+      "explicit": [
+        [
+          "turn",
+          0
+        ]
+      ],
+      "fresh": [
+        [
+          "turn",
+          0
+        ]
+      ],
+      "initial": [
+        [
+          "turn",
+          0
+        ],
+        [
+          "mid_turn",
+          0
+        ],
+        [
+          "turn",
+          0
+        ]
+      ],
+      "kind": "no-note",
+      "problems": [],
+      "quiet": true,
+      "rejection": null,
+      "resumed": 0,
+      "saved": 0,
+      "status": "completed",
+      "writes": 0,
+      "trials": 3
+    },
+    {
+      "codex": "0.180.0",
+      "delivery": "accepted",
+      "error": null,
+      "explicit": [
+        [
+          "turn",
+          1
+        ]
+      ],
+      "fresh": [
+        [
+          "turn",
+          0
+        ]
+      ],
+      "initial": [
+        [
+          "turn",
+          0
+        ],
+        [
+          "post_turn",
+          0
+        ],
+        [
+          "pre_turn",
+          0
+        ],
+        [
+          "turn",
+          1
+        ]
+      ],
+      "kind": "post-429",
+      "problems": [],
+      "quiet": true,
+      "rejection": null,
+      "resumed": 1,
+      "saved": 1,
+      "status": "completed",
+      "writes": 1,
+      "trials": 3
+    },
+    {
+      "codex": "0.180.0",
+      "delivery": "accepted",
+      "error": "usageLimitExceeded",
+      "explicit": [
+        [
+          "pre_turn",
+          1
+        ],
+        [
+          "turn",
+          1
+        ]
+      ],
+      "fresh": [
+        [
+          "turn",
+          0
+        ]
+      ],
+      "initial": [
+        [
+          "turn",
+          0
+        ],
+        [
+          "post_turn",
+          0
+        ],
+        [
+          "pre_turn",
+          0
+        ]
+      ],
+      "kind": "post-429-twice",
+      "problems": [],
+      "quiet": true,
+      "rejection": null,
+      "resumed": 1,
+      "saved": 1,
+      "status": "failed",
+      "writes": 1,
+      "trials": 3
+    },
+    {
+      "codex": "0.180.0",
+      "delivery": "accepted",
+      "error": null,
+      "explicit": [
+        [
+          "turn",
+          1
+        ]
+      ],
+      "fresh": [
+        [
+          "turn",
+          0
+        ]
+      ],
+      "initial": [
+        [
+          "turn",
+          0
+        ],
+        [
+          "post_turn",
+          0
+        ],
+        [
+          "turn",
+          1
+        ]
+      ],
+      "kind": "post-turn",
+      "problems": [],
+      "quiet": true,
+      "rejection": null,
+      "resumed": 1,
+      "saved": 1,
+      "status": "completed",
+      "writes": 1,
+      "trials": 3
+    },
+    {
+      "codex": "0.180.0",
+      "delivery": "accepted",
+      "error": null,
+      "explicit": [
+        [
+          "turn",
+          1
+        ]
+      ],
+      "fresh": [
+        [
+          "turn",
+          0
+        ]
+      ],
+      "initial": [
+        [
+          "turn",
+          0
+        ],
+        [
+          "pre_turn",
+          0
+        ],
+        [
+          "turn",
+          0
+        ],
+        [
+          "turn",
+          1
+        ]
+      ],
+      "kind": "pre-turn",
+      "problems": [],
+      "quiet": true,
+      "rejection": null,
+      "resumed": 1,
+      "saved": 1,
+      "status": "completed",
+      "writes": 1,
+      "trials": 3
+    },
+    {
+      "codex": "0.180.0",
+      "delivery": "accepted",
+      "error": "usageLimitExceeded",
+      "explicit": [
+        [
+          "pre_turn",
+          1
+        ],
+        [
+          "turn",
+          1
+        ]
+      ],
+      "fresh": [
+        [
+          "turn",
+          0
+        ]
+      ],
+      "initial": [
+        [
+          "turn",
+          0
+        ],
+        [
+          "mid_turn",
+          0
+        ]
+      ],
+      "kind": "sse-quota",
+      "problems": [],
+      "quiet": true,
+      "rejection": null,
+      "resumed": 1,
+      "saved": 1,
+      "status": "failed",
+      "writes": 1,
+      "trials": 3
+    }
+  ]
+}
