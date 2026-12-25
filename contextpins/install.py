@@ -4,6 +4,7 @@ import hashlib
 import io
 import os
 import zipfile
+from contextlib import ExitStack, suppress
 
 WHEEL = "websockets-15.0.1-py3-none-any.whl"
 EXPECTED = "f7a866fbc1e97b5c617ee4116daaa09b722101d4a3c170c787450ba409f9736f"
@@ -48,22 +49,52 @@ def install(directory, entry):
     return target
 
 
+def _undo_creation(path, original, data=None):
+    """Leave replacements, edits and nonempty directories alone."""
+    with suppress(OSError):
+        current = path.lstat()
+        if not os.path.samestat(current, original):
+            return
+        if data is None:
+            path.rmdir()
+        elif current.st_size == len(data) and path.read_bytes() == data:
+            path.unlink()
+
+
 def install_skill(root, entry):
-    folder = root
-    for part in (".agents", "skills"):
-        folder /= part
-        if folder.is_symlink():
-            raise ValueError("Refusing to install through a symlink.")
-        folder.mkdir(exist_ok=True)
-    target = folder / "contextpins"
-    target.mkdir()
-    (target / "agents").mkdir()
-    for name in SKILL:
+    try:
         if zipfile.is_zipfile(entry):
             with zipfile.ZipFile(entry) as archive:
-                data = archive.read("skill/" + name)
+                payload = {name: archive.read("skill/" + name) for name in SKILL}
         else:
-            data = (entry.parent / "skills/contextpins" / name).read_bytes()
-        with (target / name).open("xb") as out:
-            out.write(data)
+            source = entry.parent / "skills/contextpins"
+            payload = {name: (source / name).read_bytes() for name in SKILL}
+    except (FileNotFoundError, KeyError, zipfile.BadZipFile) as exc:
+        raise ValueError(f"Missing or damaged skill files. Use a clean release. {exc}") from exc
+
+    shared = (root / ".agents", root / ".agents/skills")
+    target = shared[-1] / "contextpins"
+    with ExitStack() as undo:
+        for folder in (*shared, target, target / "agents"):
+            try:
+                folder.mkdir()
+            except FileExistsError:
+                if folder.is_symlink():
+                    raise ValueError(f"Refusing to install through the symlink {folder}") from None
+                if folder not in shared or not folder.is_dir():
+                    raise
+            else:
+                undo.callback(_undo_creation, folder, folder.lstat())
+        # Publish SKILL.md last so discovery cannot observe missing metadata.
+        for name in reversed(SKILL):
+            path, data = target / name, payload[name]
+            with path.open("xb", buffering=0) as out:
+                written = 0
+                try:
+                    written = out.write(data)
+                finally:
+                    undo.callback(_undo_creation, path, os.fstat(out.fileno()), data[:written])
+                if written != len(data):
+                    raise OSError(f"Incomplete write to {path}")
+        undo.pop_all()
     return target

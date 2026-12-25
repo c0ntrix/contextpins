@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from contextlib import redirect_stdout
 from dataclasses import replace
 from io import StringIO
@@ -84,15 +85,58 @@ class Commands(unittest.TestCase):
         self.assertEqual(
             skill.read_bytes(), (ENTRY.parent / "skills/contextpins/SKILL.md").read_bytes()
         )
+        self.assertEqual(
+            (skill.parent / "agents/openai.yaml").read_bytes(),
+            (ENTRY.parent / "skills/contextpins/agents/openai.yaml").read_bytes(),
+        )
         skill.write_text("custom")
         self.invoke("install-skill", exit=2)
         self.assertEqual(skill.read_text(), "custom")
         self.assertFalse(list(self.home.iterdir()))
 
     def test_foreign_skill_path(self):
-        (self.root / ".agents").symlink_to(self.home, target_is_directory=True)
-        self.invoke("install-skill", exit=2)
+        link = self.root / ".agents"
+        link.symlink_to(self.home, target_is_directory=True)
+        self.assertIn(str(link), self.invoke("install-skill", exit=2))
         self.assertFalse(list(self.home.iterdir()))
+
+    def test_incomplete_skill_does_not_touch_project(self):
+        source = self.temp / "skills/contextpins"
+        source.mkdir(parents=True)
+        (source / "SKILL.md").write_text("only the manifest")
+        launcher = self.temp / "run"
+        launcher.touch()
+        binary = self.temp / "contextpins"
+        with zipfile.ZipFile(binary, "w") as archive:
+            archive.writestr("skill/SKILL.md", "only the manifest")
+        for entry in (launcher, binary):
+            with self.subTest(entry=entry), self.assertRaisesRegex(ValueError, "skill files"):
+                cli.install_skill(self.root, entry)
+            self.assertFalse((self.root / ".agents").exists())
+
+    def test_skill_write_failure_removes_only_unchanged_files(self):
+        target = self.root / ".agents/skills/contextpins"
+        metadata = target / "agents/openai.yaml"
+        manifest = target / "SKILL.md"
+        original = Path.open
+
+        def interrupt(path, mode="r", *args, **kwargs):
+            if path == manifest and mode == "xb":
+                self.assertTrue(metadata.is_file())
+                if edited:
+                    metadata.write_text("changed")
+                    (target / "other").touch()
+                raise OSError("write failed")
+            return original(path, mode, *args, **kwargs)
+
+        for edited in (False, True):
+            with patch.object(Path, "open", interrupt), self.assertRaisesRegex(OSError, "write failed"):
+                cli.install_skill(self.root, ENTRY)
+            if edited:
+                self.assertEqual(metadata.read_text(), "changed")
+                self.assertTrue((target / "other").exists())
+            else:
+                self.assertFalse((self.root / ".agents").exists())
 
     def test_manual_pin_fresh_change_forget(self):
         test = self.root / "example.py"
