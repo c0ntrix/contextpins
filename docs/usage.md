@@ -1,0 +1,91 @@
+# Using ContextPins
+
+The skill, manual paste and bound note are independent. Use the smallest one that fits.
+
+## One project, two terminals
+
+In a project you trust, start `contextpins codex` in the first terminal. Submit a task as usual. While the task runs, open the second terminal at the same path.
+
+```sh
+contextpins targets
+contextpins note
+contextpins status
+```
+
+A target includes the exact folder, private server instance, thread, turn and start time. If the task is unnamed, compare its IDs and start time. Cancel with Ctrl+C if uncertain. No task is selected by recency. A target that ends, moves, becomes ineligible or is replaced does not receive a late note. A server rejection or missing reply can still occur after the final check.
+
+If the command needs to run without a terminal, supply the 16-character target key shown by `targets`. Use the real target from the same directory.
+
+```sh
+contextpins targets --json
+contextpins note --target "$target" 'Keep archive-2019.csv working.'
+```
+
+A typed note is a single line of up to 4096 UTF-8 bytes. Prefer the interactive prompt for sensitive project details. Inline text may enter shell history. Keep secrets out of notes and tests.
+
+## Existing sessions
+
+- `contextpins paste` asks for a note, saves it locally, then prints the entire user message. Copy only the text below the instruction. Use the same project folder for the CLI and the coding task. Confirm that the intended turn is still active before you paste it into Steer. The tool never reads or writes your clipboard.
+- If you already own a running, compatible local app-server socket, try `contextpins targets --socket "$socket"` and then `contextpins note --socket "$socket"`. Use an absolute path to the socket, without `unix://`. Only use endpoints you trust.
+- `--shared` is an opt-in lookup of the existing control socket under CODEX_HOME, defaulting to `~/.codex`. It does not start a daemon. The regular Desktop and private in-process CLI may expose no compatible endpoint. Do not open network access or change configuration for this.
+- If a dedicated server appears unavailable, inspect the original session. Incomplete automatic discovery requires an explicit `--target`. This prevents a different active job from becoming the implicit selection.
+
+## Drafts and tests
+
+```sh
+contextpins note --draft
+contextpins status
+contextpins withdraw ID
+```
+
+Use `contextpins send ID` instead of withdrawal to attempt a draft once. Replace ID with the eight-character prefix in status. A prefix must be unique in the current project. A draft can outlive its original turn. Sending it will never start a replacement task. Creating the same automatic note with the same test and file choices in the same turn returns the stored item while it exists. To send a saved draft, use its ID.
+
+To pin a specific test and implementation before typing a note, use an existing test method and project-relative regular files.
+
+```sh
+contextpins note --test test_import.Legacy.test_2019 --watch importer.py
+```
+
+A pinned test file is hashed before submission. A later change anywhere in that file invalidates the pin. Repeat `--watch` for other relevant source and fixture files. If you omit the test or watches, the generated request asks the agent to choose. The manual `paste` command accepts the same options.
+
+Review the generated instruction before using it. It asks the agent to run a command like
+
+```sh
+python3 -I ./bin/contextpins record NOTE_UUID test_import.Legacy.test_2019 --watch=importer.py
+```
+
+The actual command includes the full note UUID and path to your copy. A bound send adds an expected thread ID. A pinned test adds a SHA-256 digest. The path is relative for a tool installed under the project and absolute otherwise. **The text and command reach your configured model as normal user input.** Codex may decline or require approval. Its sandbox must be able to read the executable and write to the project. Leave an item open when a command is unsuitable. Never loosen permissions to make a receipt appear.
+
+Only run trusted tests. Python's isolated mode reduces import surprises. Tests still execute arbitrary project code with the caller's existing permissions and environment. The runner expects one regular method defined on a Python `unittest.TestCase` in an importable module under the project root. It has a 60-second timeout. There is no dependency installation or automatic test discovery. Skips, expected failures, zero tests and invalid identities cannot give a current pass. A timeout does not ensure every descendant process stopped.
+
+## Reading a result
+
+`contextpins status [ID]` reads the note and its local receipt, checks IDs and hashes, and never starts a test or connects to Codex. Use `--json` for full IDs. Notes are scoped by working directory and filesystem identity. A copied or replaced project does not inherit the original notes.
+
+| Delivery | What is known |
+| --- | --- |
+| draft | Local only. Send or withdraw it explicitly. |
+| manual | Text was prepared. You control where it goes. |
+| closed | No eligible matching turn at the final check. No write attempted. |
+| rejected | The server refused the selected request. |
+| unknown | A send may or may not have reached Codex. Check the original session. No automatic retry. |
+| accepted | Codex returned the expected turn ID. It could still lose the note or defer it beyond the next request. |
+
+| Evidence | What is known |
+| --- | --- |
+| OPEN | No local test result. The agent may have tested another way. |
+| PASS | The named method passed and the test and watched files have matching contents. |
+| STALE | The test or a watched file changed, is unavailable or predates the note. Rerun the appropriate check. |
+| FAIL | The test failed. |
+| SKIPPED | The check was skipped or marked as an expected failure. |
+| ERROR / INVALID | The run failed to complete reliably or the record cannot be accepted. Review the detail. |
+
+A record links a note UUID and, for bound sends, a thread. The shell environment lacks a verified turn ID. A later run in the same thread can record a new result. A manual receipt does not verify its thread. Local receipts are editable by processes with the same user permissions. A weak assertion can pass. Dependency changes, environment changes and edits to files outside the watch list are invisible. Reverting a file to its exact recorded bytes restores the hash match.
+
+## Storage and cleanup
+
+- Notes, pins, timestamps and target IDs are stored locally in `~/.local/state/contextpins/notes.sqlite3`. Override the private directory with `CONTEXTPINS_HOME` in both terminals. Keep it outside version control, mode 700. The database is mode 600 and unencrypted. Session socket names are under `sessions/`.
+- Receipts are private JSON files named by UUID under `.contextpins/` in each tested project. The tool adds a local ignore file containing `*` there. It does not edit your project-level ignore file. Receipts store the named test, watched paths, hashes, thread when available, time and outcome. They omit test output and note text.
+- The client requests metadata for task selection. Codex may return titles and previews. These are never written to the note database. The tool does not read conversation files or request turn item bodies. Codex itself can retain submitted messages as part of normal session history.
+- After `forget ID --yes`, a delayed agent command can still write a new project receipt. A damaged or unrecognized file is left for manual inspection. Deleting local state removes duplicate protection.
+- To remove all local state, close the sessions and inspect the chosen state directory and each project's `.contextpins/`. Remove only files belonging to this tool, including any leftover receipts and their ignore file. Delete empty directories. For a skill-only install, the two skill files and their empty directories are all that was added. The demo uses its own temporary directory.
