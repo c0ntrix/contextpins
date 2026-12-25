@@ -65,7 +65,7 @@ def trial(binary, entry, mode):
         other.mkdir(parents=True)
         script = Script(TREE, work)
         with Fixture(script) as server:
-            env = provision(root, server.url)
+            env = provision(root, server.url, binary)
             TREE.setup(work)
             if mode == "home":
                 env["CODEX_HOME"] = str((root / "codex").rename(root / "home/.codex"))

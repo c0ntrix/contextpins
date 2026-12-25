@@ -5,6 +5,7 @@ import os
 import queue
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -12,14 +13,38 @@ from pathlib import Path
 from uuid import uuid4
 
 
-def provision(root, url):
+def _tool_path(root, codex):
+    # Use the same Python as the demo and allow npm's env-node launcher.
+    # Never prepend the caller's entire bin directory to the test shell.
+    tools = root / "interpreters"
+    if os.pathsep in str(tools):
+        raise ValueError("Choose a temporary directory without a colon.")
+    tools.mkdir(mode=0o700)
+    (tools / "python3").symlink_to(sys.executable)
+    if codex:
+        with open(codex, "rb") as launcher:
+            first = launcher.readline(128).split()
+        if first[:2] == [b"#!/usr/bin/env", b"node"] or first[:3] == [
+            b"#!/usr/bin/env",
+            b"-S",
+            b"node",
+        ]:
+            dirs = (p for p in os.get_exec_path() if os.path.isabs(p))
+            node = shutil.which("node", path=os.pathsep.join(dirs))
+            if not node:
+                raise RuntimeError("The npm Codex launcher requires Node.js on an absolute PATH.")
+            (tools / "node").symlink_to(node)
+    return os.pathsep.join([str(tools), "/usr/bin", "/bin", "/usr/sbin", "/sbin"])
+
+
+def provision(root, url, codex=None):
     for name in ("work", "home", "codex", "tmp"):
         (root / name).mkdir(exist_ok=True)
     env = dict(
         HOME=str(root / "home"),
         CODEX_HOME=str(root / "codex"),
         TMPDIR=str(root / "tmp"),
-        PATH="/usr/bin:/bin:/usr/sbin:/sbin",
+        PATH=_tool_path(root, codex),
         LANG="en_US.UTF-8",
         SHELL="/bin/sh",
         RUST_LOG="error",
@@ -276,11 +301,12 @@ class Pi(Lines):
 
 @contextmanager
 def runtime(root, server, kind, codex=None, pi=None):
-    env = provision(root, server.url)
+    binary = None if kind.startswith("pi-") else codex or shutil.which("codex")
+    env = provision(root, server.url, binary)
     if kind.startswith("pi-"):
         agent = Pi(root, env, pi)
     else:
-        agent = Codex(root, env, codex or shutil.which("codex"))
+        agent = Codex(root, env, binary)
     try:
         yield agent
     finally:

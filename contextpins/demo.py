@@ -1,6 +1,8 @@
 """Real, account-free Codex demo. Only synthetic files and scripted tool calls."""
 
+import select
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 
@@ -15,6 +17,22 @@ from .install import install
 from .notes import Book, compose, deliver, recorder, report
 
 SAMPLE_TEST = "test_change.Change.test_requirement"
+
+
+def choose_mode(mode):
+    print("\nThe baseline check is running. Choose within 20 seconds.")
+    print(
+        "Enter to send the note  ·  i ignored  ·  l late  ·  w weak test  ·  q quit  › ",
+        end="",
+        flush=True,
+    )
+    if not select.select([sys.stdin], [], [], 20)[0]:
+        print("\nTime is up.")
+        return None
+    answer = sys.stdin.readline()
+    if not answer:
+        return None
+    return {"": mode, "i": "ignore", "l": "late", "w": "weak"}.get(answer.strip())
 
 
 def prepare(script, row, entry):
@@ -41,14 +59,6 @@ def demo(entry, name, auto, mode):
     print("ContextPins    /    Local demo")
     print("Real Codex runtime, scripted model. Temporary files, no account.")
     print(f"\nOriginal goal   {goal}\nLate context    {case.note}")
-    if not auto:
-        choice = input(
-            "\nEnter to try it  ·  i ignored  ·  l late  ·  w weak test  ·  q quit  › "
-        ).strip()
-        if choice not in ("", "i", "l", "w"):
-            print("Demo cancelled.")
-            return 0
-        mode = {"i": "ignore", "l": "late", "w": "weak"}.get(choice, mode)
     with tempfile.TemporaryDirectory(prefix="pins-") as directory:
         root = Path(directory).resolve()
         work = root / "work"
@@ -63,9 +73,19 @@ def demo(entry, name, auto, mode):
             )
             target = single_target(owner)
             print(
-                f"\n1   Running the original test  ·  Codex {owner.info['userAgent'].split('/')[1].split()[0]}"
+                f"\n1   Running the baseline check  ·  Codex {owner.info['userAgent'].split('/')[1].split()[0]}"
             )
             print(f"    Thread …{owner.thread[-8:]}   Turn …{owner.turn[-8:]}")
+            if not auto:
+                mode = choose_mode(mode)
+                if mode is None:
+                    (work / "release").touch()
+                    owner.finish("late")
+                    print("Demo cancelled. The check finished without a note.")
+                    return 0
+                script.fault = mode
+            if step.read_text() != "start\n" or len(script.calls) != 1:
+                raise RuntimeError("The test window ended. No note sent.")
             with Book(root / "state") as book:
                 row, _ = book.create(work, target, case.note, make_pin(work, None, []))
                 prepare(script, row, entry)

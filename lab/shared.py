@@ -50,12 +50,13 @@ class Owner(Codex):
 
 @contextmanager
 def shared(root, url, binary=None, configure=None):
-    env = provision(root, url)
+    binary = binary or shutil.which("codex")
+    env = provision(root, url, binary)
     if configure:
         configure(root, env)
     path = root / "server.sock"
     command = [
-        binary or shutil.which("codex"),
+        binary,
         "--no-daemon",
         "app-server",
         "--listen",
