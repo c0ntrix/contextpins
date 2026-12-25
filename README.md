@@ -88,3 +88,5 @@ Already in an ordinary private CLI or Desktop session? Stay there and use Steer.
 In the gated tests, native Steer already delivered the note in time. Asking for a regression test is a strong baseline. The CLI adds a saved, per-note result that can become stale. No improvement in model reasoning or user productivity has been established.
 
 [Reproduce the comparison](docs/experiments.md) · [Test suite](tests) · [Compaction and quota failures](docs/compaction.md) · [Third-party code](vendor/README.md)
+
+[MIT](LICENSE) © 2026 c0ntrix. The vendored WebSocket client retains its [BSD license](vendor/websockets.LICENSE).

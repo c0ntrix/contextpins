@@ -11,6 +11,7 @@ SKILL = ("SKILL.md", "agents/openai.yaml")
 
 
 def files(source):
+    yield "LICENSE", (source / "LICENSE").read_bytes()
     for path in sorted((source / "contextpins").glob("*.py")):
         yield str(path.relative_to(source)), path.read_bytes()
     for name in ("__init__", "fixture", "scenarios", "runtime", "shared"):
