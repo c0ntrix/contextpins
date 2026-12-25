@@ -375,6 +375,26 @@ class Evidence(unittest.TestCase):
         self.assertEqual(self.status()["state"], "open")
         self.assertEqual(other.read_text(), "keep")
 
+    def test_matching_id_is_insufficient_to_replace_or_remove_a_damaged_receipt(self):
+        self.run_test()
+        original = self.path.read_text()
+        data = json.loads(original)
+        for raw in (
+            json.dumps(dict(contextpins_v1=self.note, user="keep")),
+            json.dumps(dict(data, user="keep")),
+            json.dumps(dict(data, hashes={"subject.py": "bad"})),
+            json.dumps(dict(data, at=1e300)),
+            '{"result": "fail", ' + original[1:],
+            "[" * 5000 + "]" * 5000,
+        ):
+            self.path.write_text(raw)
+            self.assertEqual(self.status()["state"], "invalid")
+            with self.assertRaises(ValueError):
+                self.run_test()
+            with self.assertRaises(ValueError):
+                evidence.remove_receipt(self.root, self.note)
+            self.assertEqual(self.path.read_text(), raw)
+
     def test_foreign_content_and_symlinks_are_untouched(self):
         self.store.mkdir(mode=0o700)
         marker = self.store / ".gitignore"

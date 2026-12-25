@@ -331,6 +331,50 @@ def _initialize(folder, marker):
         os.close(fd)
 
 
+def _unique_keys(pairs):
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError("Duplicate receipt field.")
+    return data
+
+
+def _validate_receipt(data, uid):
+    """Validate ownership and structure before reading, replacing or deleting a record."""
+    if not isinstance(data, dict) or data.get("contextpins_v1") != uid:
+        raise ValueError("Unrecognized receipt.")
+    fields = {"contextpins_v1", "thread", "at", "test", "watches", "result"}
+    error = "Damaged or unfamiliar receipt. Inspect .contextpins manually."
+    if not fields.issubset(data):
+        raise ValueError(error)
+    result, names, when = data["result"], data["watches"], data["at"]
+    if result not in (*_OUTCOMES, *_UNFINISHED, "watch_drift", "timeout"):
+        raise ValueError(error)
+    if type(when) is not float or not math.isfinite(when) or not 0 < when <= time.time():
+        raise ValueError(error)
+    if data["thread"] is not None:
+        _uuid(data["thread"])
+    module = _module(data["test"])
+    if not names or names != _names(names):
+        raise ValueError(error)
+    if result == "pending":
+        fields.add("run")
+        _uuid(data.get("run"), 4)
+    elif result not in _UNFINISHED:
+        fields.add("hashes")
+        hashes = data.get("hashes")
+        if (
+            module in names
+            or not isinstance(hashes, dict)
+            or set(hashes) != {module, *names}
+            or any(
+                not isinstance(d, str) or not re.fullmatch("[0-9a-f]{64}", d) for d in hashes.values()
+            )
+        ):
+            raise ValueError(error)
+    if set(data) != fields:
+        raise ValueError(error)
+
+
 @contextmanager
 def _receipt(root, note_id, create=False):
     """Lock briefly for publication or removal. Never hold a lock across a test."""
@@ -362,9 +406,11 @@ def _receipt(root, note_id, create=False):
         else:
             if size > _LIMIT:
                 raise ValueError("Oversized receipt.")
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(data, dict) or data.get("contextpins_v1") != note_id:
-                raise ValueError("Unrecognized receipt.")
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_keys)
+                _validate_receipt(data, note_id)
+            except RecursionError:
+                raise ValueError("Malformed receipt.") from None
         yield path, data
 
 
@@ -493,17 +539,9 @@ def inspect_receipt(
 def _inspect_snapshot(root, data, pin, thread, not_before):
     test, names, at = data["test"], data["watches"], data["at"]
     module = _module(test)
-    if not names or names != _names(names) or module in names:
-        return _report("invalid")
-    if type(at) is not float or not math.isfinite(at) or not 0 < at <= time.time():
-        return _report("invalid")
-    if data["thread"] is not None:
-        _uuid(data["thread"])
     result = data["result"]
     fixtures = pin.get("fixtures", {})
     pinned = sorted(set(pin["watches"]).union(fixtures))
-    if result not in (*_OUTCOMES, *_UNFINISHED, "timeout", "watch_drift"):
-        return _report("invalid")
     if thread is not None and thread != data["thread"]:
         result = "thread"
     elif at < not_before:
@@ -514,8 +552,6 @@ def _inspect_snapshot(root, data, pin, thread, not_before):
         result = "wrong"
     elif result not in _UNFINISHED:
         hashes = data["hashes"]
-        if not isinstance(hashes, dict) or set(hashes) != {module, *names}:
-            return _report("invalid")
         if pin["test"] and hashes[module] != pin["test_sha256"]:
             result = "edited"
         elif any(hashes[n] != digest for n, digest in fixtures.items()):
