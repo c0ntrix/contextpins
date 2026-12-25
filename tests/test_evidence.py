@@ -175,6 +175,11 @@ class Evidence(unittest.TestCase):
             ("return subject.value == 999", "", "invalid"),
             ("return self.verify()\n    async def verify(self): self.fail()", "", "invalid"),
             ("self.assertTrue(self.verify())\n    async def verify(self): self.fail()", "", "invalid"),
+            (
+                "self.pending = self.verify()\n    async def verify(self): self.fail()",
+                "",
+                "invalid",
+            ),
         ]
         for body, decorator, expected in cases:
             with self.subTest(body=body, decorator=decorator):
@@ -183,6 +188,34 @@ class Evidence(unittest.TestCase):
                 self.assertEqual(result["state"], expected)
                 self.assertEqual(result, self.status(unpinned))
                 self.assertNotIn("PRIVATE", self.path.read_text() + str(result))
+
+    def test_duplicate_class_and_method_are_ambiguous(self):
+        for body in (
+            "    def test_rule(self): pass\n",
+            "class Case(unittest.TestCase):\n    def test_rule(self): pass\n",
+        ):
+            self.example("self.fail()")
+            with self.source.open("a") as out:
+                out.write(body)
+            with self.assertRaisesRegex(ValueError, "Ambiguous test"):
+                evidence.check_definition(self.root, TEST)
+            self.assertEqual(self.run_test()["state"], "invalid")
+
+    def test_uncaught_background_failure_cannot_pass(self):
+        self.example(
+            "job = Thread(target=self.fail); job.start(); job.join()",
+            before="from threading import Thread",
+        )
+        self.assertEqual(self.run_test()["state"], "error")
+        self.source.write_text(
+            "import asyncio, unittest\n"
+            "class Case(unittest.IsolatedAsyncioTestCase):\n"
+            "    async def verify(self): self.fail()\n"
+            "    async def test_rule(self):\n"
+            "        asyncio.create_task(self.verify())\n"
+            "        await asyncio.sleep(0)\n"
+        )
+        self.assertEqual(self.run_test()["state"], "error")
 
     def test_empty_or_wrong_test(self):
         for body in (

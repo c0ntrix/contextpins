@@ -3,6 +3,7 @@
 import ast
 import fcntl
 import functools
+import gc
 import hashlib
 import importlib
 import inspect
@@ -14,6 +15,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import warnings
@@ -142,13 +144,16 @@ def check_definition(root, test):
         tree = ast.parse(path.read_bytes(), filename=str(path))
     except (SyntaxError, ValueError, RecursionError) as exc:
         raise ValueError("Cannot parse the pinned test module.") from exc
-    for node in tree.body:
-        if isinstance(node, ast.ClassDef) and node.name == cls:
-            if any(
-                isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == method
-                for n in node.body
-            ):
-                return
+    classes = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == cls]
+    definitions = sum(
+        isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == method
+        for node in classes
+        for n in node.body
+    )
+    if len(classes) > 1 or definitions > 1:
+        raise ValueError("Ambiguous test. Define the named class and method only once.")
+    if definitions == 1:
+        return
     raise ValueError("Test not found. Pin a method defined directly on a test class in that file.")
 
 
@@ -248,6 +253,10 @@ def _run_one(name, watches=(), test_sha256=None, fixtures=()):
     # inside the worker, before adding the project to the import path.
     if test_sha256 and _digest(root, _module(name)) != test_sha256:
         return "test_drift"
+    try:
+        check_definition(root, name)
+    except ValueError:
+        return "empty"
     sys.path.insert(0, str(root))
     # -B prevents writes but still accepts stale timestamp-based .pyc files.
     sys.pycache_prefix = str(root / ".contextpins" / str(uuid4()))
@@ -273,6 +282,7 @@ def _run_one(name, watches=(), test_sha256=None, fixtures=()):
     # unittest can report success for a non-None return (including a coroutine)
     # or for a custom run() that never called the named method.
     completed = []
+    crashed = threading.Event()
 
     def finish(value):
         if inspect.iscoroutine(value):
@@ -284,6 +294,11 @@ def _run_one(name, watches=(), test_sha256=None, fixtures=()):
         @functools.wraps(fn)
         async def checked():
             completed.append(False)
+            import asyncio
+
+            loop = asyncio.get_running_loop()
+            if loop.get_exception_handler() is None:
+                loop.set_exception_handler(lambda loop, context: crashed.set())
             finish(await fn(test))
     else:
 
@@ -296,6 +311,9 @@ def _run_one(name, watches=(), test_sha256=None, fixtures=()):
     result = _Result()
     # Do not let our hashes or a test module's top-level imports count as evidence.
     missing = _observe_inputs(root, fixtures)
+    # This interpreter handles just one case. Count uncaught background errors
+    # without persisting exception messages or other potentially sensitive text.
+    threading.excepthook = lambda args: crashed.set()
     with warnings.catch_warnings(record=True) as seen:
         unittest.TestSuite([test]).run(result)
     missed = bool(missing)
@@ -310,6 +328,13 @@ def _run_one(name, watches=(), test_sha256=None, fixtures=()):
         return "empty"
     if completed != [True] or test.id() != name:
         return "empty"
+    # An unawaited coroutine held by self may only warn when the case is collected.
+    with warnings.catch_warnings(record=True) as deferred:
+        test = result = None
+        gc.collect()
+    seen.extend(deferred)
+    if crashed.is_set():
+        return "error"
     # A coroutine object is truthy even when its assertion never executed.
     if any(
         issubclass(w.category, RuntimeWarning) and "was never awaited" in str(w.message) for w in seen
