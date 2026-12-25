@@ -93,7 +93,7 @@ The worker matches the loaded method to the file, name and definition line. It r
 | --- | --- |
 | OPEN | No local test result, or the test passed without observed open requests for all pinned inputs. Read the detail. |
 | PASS | The named method passed and the test and watched files have matching contents. |
-| STALE | The test or a watched file changed, is unavailable or predates the note. Rerun the appropriate check. |
+| STALE | A tracked file changed or is unavailable, the test started too early, or a newer task recording superseded the local result. Check the reason before rerunning. |
 | FAIL | The test failed. |
 | SKIPPED | The check was skipped or marked as an expected failure. |
 | ERROR / INVALID | The run failed to complete reliably or the record cannot be accepted. Review the detail. |

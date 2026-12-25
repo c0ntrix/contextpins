@@ -24,7 +24,7 @@ Check the send mode before submitting. If the task ends while you type, sending 
 
 **Never rely on a note to stop a command.** Use Stop immediately for an urgent interruption. Check the process and any side effects separately.
 
-If the answer is unclear when you return, ask `What happened to my archive request?` in the same thread. A plain question and the full skill each recovered [11 of 12 facts](lab/review/RESULTS.md) in three new examples.
+If the answer is unclear when you return, ask `What happened to my archive request?` in the same thread. In three synthetic cases, model readers given a short question and readers given the full skill each recovered [11 of 12 facts](lab/review/RESULTS.md). Both groups had the same reading brief.
 
 ## Install the project skill
 
@@ -36,7 +36,7 @@ Use the skill if you often have to reconstruct which checks still apply. It asks
 ./run install-skill "/path/to/your/project"
 ```
 
-This copies [two text files](skills/contextpins) into `.agents/skills/contextpins/` in that project. No helper, server or hook is required.
+This copies [two text files](skills/contextpins) into `.agents/skills/contextpins/` in that project. No helper, server or hook is required. You can also copy the `skills/contextpins` folder there manually if you have no existing installation. Include the [license](LICENSE) when redistributing the skill.
 
 ### Back at your desk?
 

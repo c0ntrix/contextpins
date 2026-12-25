@@ -2,7 +2,7 @@
 
 Each of [A](case-a.md), [B](case-b.md) and [C](case-c.md) contains one synthetic thread, its source files and captured local runs. The headings are the original relative paths. Each fenced block preserves the full file contents.
 
-For a blind review, give each respondent only one case file and ask them to answer the last user turn. Start a fresh session per case and condition. Keep the replay, [scoring key](SCORING.md) and other answers out of sight. Remove condition labels before scoring. The key was fixed before answers were collected.
+For a blind review, give each respondent only one case. In the copy given to the reader, replace the last user question with a reference to a file containing the [assigned prompt](../README.md#give-each-reader-one-task). Include the skill text only for the skill condition. Keep the original case file unchanged for the offline replay. Start a fresh session per case and condition. Keep the replay, [scoring key](SCORING.md) and other answers out of sight. Remove condition labels before scoring. The key was fixed before answers were collected.
 
 ## Offline replay
 

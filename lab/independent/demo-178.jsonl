@@ -1,0 +1,17 @@
+{"case": "import", "choice": "recheck", "in_tool": true, "expected_output": true, "clean": true}
+{"case": "import", "choice": "decline", "in_tool": true, "expected_output": true, "clean": true}
+{"case": "import", "choice": "enter", "in_tool": true, "expected_output": true, "clean": true}
+{"case": "import", "choice": "w", "in_tool": true, "expected_output": true, "clean": true}
+{"case": "import", "choice": "l", "in_tool": true, "expected_output": true, "clean": true}
+{"case": "import", "choice": "i", "in_tool": true, "expected_output": true, "clean": true}
+{"case": "import", "choice": "q", "in_tool": true, "expected_output": true, "clean": true}
+{"case": "import", "choice": "z", "in_tool": true, "expected_output": true, "clean": true}
+{"case": "tree", "choice": "recheck", "in_tool": true, "expected_output": true, "clean": true}
+{"case": "tree", "choice": "decline", "in_tool": true, "expected_output": true, "clean": true}
+{"case": "tree", "choice": "enter", "in_tool": true, "expected_output": true, "clean": true}
+{"case": "tree", "choice": "w", "in_tool": true, "expected_output": true, "clean": true}
+{"case": "tree", "choice": "l", "in_tool": true, "expected_output": true, "clean": true}
+{"case": "tree", "choice": "i", "in_tool": true, "expected_output": true, "clean": true}
+{"case": "tree", "choice": "q", "in_tool": true, "expected_output": true, "clean": true}
+{"case": "tree", "choice": "z", "in_tool": true, "expected_output": true, "clean": true}
+{"case": "import", "choice": "timeout", "in_tool": true, "expected_output": true, "clean": true}
