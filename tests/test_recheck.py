@@ -122,6 +122,52 @@ class Recheck(unittest.TestCase):
         self.assertFalse(self.original.exists())
         self.assertFalse(self.local.exists())
 
+    def test_view_method_is_optional_sanitized_and_read_only(self):
+        self.module.write_text(
+            self.module.read_text().replace(
+                "def test_old", "@unittest.skipIf(False, 'why')\n    def test_old"
+            )
+            + "        # \x1b[2J hidden\n"
+            + "    def test_other(self): pass\n"
+        )
+        self.setup_note()
+        for answer, viewing in [("\n", False), ("v\n\n", True)]:
+            stage = Terminal()
+            with redirect_stdout(stage), patch("sys.stdin", Terminal(answer)):
+                self.assertEqual(cli._recheck(self.book, self.root, self.row), 0)
+            shown = stage.getvalue()
+            self.assertIn("test_import.py:4", shown)
+            self.assertEqual("@unittest.skipIf" in shown, viewing)
+            self.assertEqual("self.assertEqual" in shown, viewing)
+            self.assertNotIn("test_other", shown)
+            self.assertNotIn("\x1b", shown)
+            self.assertIn("No test ran", shown)
+        self.assertEqual(self.calls.read_text(), "x")
+        self.assertFalse(self.local.exists())
+
+    def test_review_uses_recorded_method_and_caps_length(self):
+        self.module.write_text(self.module.read_text() + "        pass\n" * 50)
+        self.setup_note()
+        stage = Terminal()
+        with redirect_stdout(stage), patch("sys.stdin", Terminal("v\ny\n")):
+            self.assertEqual(cli._recheck(self.book, self.root, self.row), 0)
+        self.assertIn("More lines in the file", stage.getvalue())
+        self.assertLess(stage.getvalue().count("  pass\n"), 32)
+        self.assertEqual(self.calls.read_text(), "xx")
+        self.assertEqual(self.original.read_bytes(), self.first)
+        self.assertTrue(self.local.exists())
+
+    def test_review_refuses_to_show_changed_test(self):
+        self.setup_note()
+
+        def change():
+            self.module.write_text(self.module.read_text() + "# edit\n")
+
+        with self.assertRaisesRegex(ValueError, "changed"):
+            self.replay("v", effect=change)
+        self.assertEqual(self.calls.read_text(), "x")
+        self.assertFalse(self.local.exists())
+
     def test_bound_recheck_is_local_and_no_resend(self):
         self.setup_note(bound=True)
         self.source.write_text("value = 725 # fixed")

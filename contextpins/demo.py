@@ -177,7 +177,7 @@ def demo(entry, name, auto, mode):
                 print("    STALE   subject.py changed. Rerun the named test.")
                 if action == "r":
                     print(f"\n4   Outside Codex   /   contextpins recheck {stored['id'][:8]}")
-                    _recheck(reopened, work, stored)
+                    _recheck(reopened, work, stored, demo=True)
                     result = report(stored, reopened.rechecks)
                     if result["local_check"]:
                         if result["check"] != changed or result["local_check"]["state"] != "fail":

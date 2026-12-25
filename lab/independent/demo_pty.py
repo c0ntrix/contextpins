@@ -56,6 +56,8 @@ def walk(entry, case, choice):
                     until(lambda: "[y/N]" in terminal.plain())
                     assert (
                         "subject.py" in terminal.plain()
+                        and "def test_requirement" in terminal.plain()
+                        and "self.assert" in terminal.plain()
                         and "Local recheck   FAIL" not in terminal.plain()
                     )
                     terminal.send(b"y\r" if choice == "recheck" else b"\r")
@@ -63,6 +65,7 @@ def walk(entry, case, choice):
             until(terminal.exited, 3)
             text = terminal.plain()
             assert terminal.status == 0, text[-900:]
+            assert "Use contextpins status" not in text
             if choice in ("q", "timeout", "z"):
                 assert "finished without a note" in text and "Accepted while" not in text
             else:

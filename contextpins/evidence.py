@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+import tokenize
 import unittest
 import warnings
 from contextlib import contextmanager
@@ -147,7 +148,7 @@ def _digest(root, name):
 
 
 def check_definition(root, test):
-    """Verify an explicitly pinned method name without executing project code."""
+    """Find a single explicit method without importing the project."""
     path = _file(root, _module(test))
     _, cls, method = test.rsplit(".", 2)
     try:
@@ -155,16 +156,19 @@ def check_definition(root, test):
     except (SyntaxError, ValueError, RecursionError) as exc:
         raise ValueError("Cannot parse the pinned test module.") from exc
     classes = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == cls]
-    definitions = sum(
-        isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == method
+    definitions = [
+        n
         for node in classes
         for n in node.body
-    )
-    if len(classes) > 1 or definitions > 1:
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == method
+    ]
+    if len(classes) > 1 or len(definitions) > 1:
         raise ValueError("Ambiguous test. Define the named class and method only once.")
-    if definitions == 1:
-        return
-    raise ValueError("Test not found. Pin a method defined directly on a test class in that file.")
+    if not definitions:
+        raise ValueError("Test not found. Pin a method defined directly on a test class in that file.")
+    node = definitions[0]
+    first = node.decorator_list[0] if node.decorator_list else node
+    return _module(test), first.lineno, node.end_lineno
 
 
 def _separate_files(root, watches, fixtures):
@@ -571,6 +575,27 @@ class Recheck:
     original: dict
     reviewed: dict
     previous: Optional[dict]
+    location: tuple
+
+
+def preview_lines(root, plan):
+    """Return a bounded method excerpt only when explicitly requested."""
+    name, start, end = plan.location
+    if _digest(root, name) != plan.pin["test_sha256"]:
+        raise ValueError("The test changed during review. No test ran.")
+    with tokenize.open(_file(root, name)) as source:
+        for number, line in enumerate(source, 1):
+            if number > end:
+                break
+            if number < start:
+                continue
+            if number >= start + 32:
+                yield "     …   More lines in the file."
+                break
+            line = line.rstrip().expandtabs(4)
+            if len(line) > 160:
+                line = line[:160] + " …"
+            yield f"{number:6}  {line}"
 
 
 def record(
@@ -739,7 +764,7 @@ def recheck_plan(root, note_id, pin, thread, not_before, storage):
         data["hashes"][n] != digest for n, digest in fixtures.items()
     ):
         raise ValueError("A pinned input changed. Restore it or review a new note.")
-    check_definition(root, test)
+    location = check_definition(root, test)
     contents = {name: _digest(root, name) for name in sources}
     with _receipt(root, note_id, storage=storage) as (_, previous_local):
         pass
@@ -747,4 +772,4 @@ def recheck_plan(root, note_id, pin, thread, not_before, storage):
         if latest != data:
             raise ValueError("The recording changed during review. No test ran.")
     # Comparing this plan twice also catches edits during the confirmation prompt.
-    return Recheck(storage, current, data, contents, previous_local)
+    return Recheck(storage, current, data, contents, previous_local, location)

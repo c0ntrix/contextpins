@@ -224,7 +224,7 @@ def _send(book, row, entry):
     return 0 if row["state"] == "accepted" else 2
 
 
-def _recheck(book, root, row):
+def _recheck(book, root, row, *, demo=False):
     if row["state"] not in ("manual", "accepted", "unknown"):
         raise ValueError("No recorded test for this delivery state.")
     if not sys.stdin.isatty() or not sys.stdout.isatty():
@@ -243,13 +243,22 @@ def _recheck(book, root, row):
     print("Project  " + clean(root))
     print(f"Note     {uid[:8]}   " + clean(row["text"]))
     print("Test     " + clean(pin["test"]))
+    path, line, _ = plan.location
+    print(f"Source   {clean(path)}:{line}")
     for name in pin["watches"]:
         print("Watch    " + clean(name))
     for name in pin["fixtures"]:
         print("Input    " + clean(name))
     print("This runs project code with your permissions and saves a separate local result.")
     print("Delivery and the original recording stay unchanged. No message will be sent.")
-    if input("Run this trusted test? [y/N] ").strip().lower() not in ("y", "yes"):
+    confirm = "Run this trusted test? [y/N] "
+    answer = "v" if demo else input("Type v to view the method. " + confirm).strip().lower()
+    if answer == "v":
+        print("Method only. Imports, setup and other project code can also run.")
+        for text in evidence.preview_lines(root, plan):
+            print(clean(text))
+        answer = input(confirm).strip().lower()
+    if answer not in ("y", "yes"):
         print("Cancelled. No test ran.")
         return 0
     # Creating the store takes an exclusive lock on its parent. Do this before
@@ -268,7 +277,8 @@ def _recheck(book, root, row):
             recheck=plan,
         )
     print("Local recheck ", result["state"].upper(), clean(result["detail"]))
-    print("Use contextpins status " + uid[:8] + " to see both results.")
+    if not demo:
+        print("Use contextpins status " + uid[:8] + " to see both results.")
     return 0 if result["state"] == "pass" else 1
 
 

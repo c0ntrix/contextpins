@@ -106,7 +106,7 @@ contextpins recheck ID
 contextpins status ID
 ```
 
-Check the directory, test method and file list. Answer `y` only if you trust that code. Enter alone cancels. Input and output must both be terminals. A recheck runs the same test locally with your permissions, even if the original task has ended. The helper sends no message and makes no connection to Codex. Project code can have its own side effects.
+Check the directory, test method and file list. Type `v` and Enter to view up to 32 lines of the method before deciding. Inspect the file at the displayed line for more detail. Imports, setup and other project code can also run. Answer `y` only if you trust that code. Enter alone cancels. Input and output must both be terminals. A recheck runs the same test locally with your permissions, even if the original task has ended. The helper sends no message and makes no connection to Codex. Project code can have its own side effects.
 
 The original recording and delivery are preserved. The most recent local recheck appears separately. For example, a **STALE** recording and a local **FAIL** mean that the listed files changed and the test then failed locally. A local **PASS** does not establish that the agent received or acted on a note. Review the assertion and the scope of each run.
 
