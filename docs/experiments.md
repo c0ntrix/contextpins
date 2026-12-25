@@ -67,24 +67,24 @@ The [harness](../lab/compare.py) checks for exactly one complete gated command, 
 
 | Arm | n | Gate once | Next turn-1 request | Both at first finish | Both final | Turns | Task calls | Ack ms | Note ms | Trial ms | Wire chars |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| none | 24 | 24 | 0 | 0 | 0 | 1.00 | 3.00 | — | — | 416.89 | 0.00 |
-| steer | 24 | 24 | 24 | 24 | 24 | 1.00 | 3.00 | 0.73 | 63.42 | 518.17 | 87.00 |
-| context | 24 | 24 | 24 | 24 | 24 | 1.00 | 3.00 | 0.79 | 64.45 | 551.19 | 238.00 |
-| proof | 24 | 24 | 24 | 24 | 24 | 1.00 | 3.00 | 0.67 | 63.47 | 472.95 | 243.00 |
-| queue | 24 | 24 | 0 | 0 | 24 | 2.00 | 5.00 | 1.25 | 196.16 | 681.54 | 87.00 |
-| contextpins | 24 | 24 | 24 | 24 | 24 | 1.00 | 3.00 | 4.53 | 68.60 | 826.35 | 681.00 |
-| channel | 24 | 24 | 24 | 24 | 24 | 1.00 | 3.00 | 106.94 | 167.75 | 623.04 | 87.00 |
-| double | 24 | 24 | 0 | 24 | 24 | 1.00 | 3.00 | 1.37 | 66.09 | 501.00 | 87.00 |
-| ignore | 24 | 24 | 24 | 0 | 0 | 1.00 | 3.00 | 0.73 | 63.39 | 409.06 | 87.00 |
-| drop-goal | 24 | 24 | 24 | 0 | 0 | 1.00 | 3.00 | 0.74 | 64.06 | 513.62 | 87.00 |
-| lucky | 24 | 24 | 0 | 24 | 24 | 1.00 | 3.00 | — | — | 556.11 | 0.00 |
-| inject | 24 | 24 | 24 | 24 | 24 | 1.00 | 3.00 | 1.05 | 63.45 | 513.75 | 87.00 |
-| ignored-note | 24 | 24 | 24 | 0 | 0 | 1.00 | 3.00 | 5.38 | 68.26 | 417.24 | 681.00 |
-| double-click | 24 | 24 | 24 | 24 | 24 | 1.00 | 3.00 | 5.76 | 68.16 | 785.83 | 681.00 |
+| none | 24 | 24 | 0 | 0 | 0 | 1.00 | 3.00 | — | — | 418.85 | 0.00 |
+| steer | 24 | 24 | 24 | 24 | 24 | 1.00 | 3.00 | 0.76 | 64.97 | 487.00 | 87.00 |
+| context | 24 | 24 | 24 | 24 | 24 | 1.00 | 3.00 | 0.70 | 64.12 | 470.58 | 238.00 |
+| proof | 24 | 24 | 24 | 24 | 24 | 1.00 | 3.00 | 0.74 | 65.81 | 503.76 | 243.00 |
+| queue | 24 | 24 | 0 | 0 | 24 | 2.00 | 5.00 | 1.10 | 186.40 | 637.05 | 87.00 |
+| contextpins | 24 | 24 | 24 | 24 | 24 | 1.00 | 3.00 | 5.11 | 70.41 | 767.59 | 681.00 |
+| channel | 24 | 24 | 24 | 24 | 24 | 1.00 | 3.00 | 110.53 | 170.99 | 616.31 | 87.00 |
+| double | 24 | 24 | 0 | 24 | 24 | 1.00 | 3.00 | 1.19 | 68.91 | 492.25 | 87.00 |
+| ignore | 24 | 24 | 24 | 0 | 0 | 1.00 | 3.00 | 0.69 | 64.02 | 407.72 | 87.00 |
+| drop-goal | 24 | 24 | 24 | 0 | 0 | 1.00 | 3.00 | 0.74 | 62.23 | 471.26 | 87.00 |
+| lucky | 24 | 24 | 0 | 24 | 24 | 1.00 | 3.00 | — | — | 475.06 | 0.00 |
+| inject | 24 | 24 | 24 | 24 | 24 | 1.00 | 3.00 | 1.08 | 65.03 | 513.79 | 87.00 |
+| ignored-note | 24 | 24 | 24 | 0 | 0 | 1.00 | 3.00 | 5.79 | 71.37 | 392.10 | 681.00 |
+| double-click | 24 | 24 | 24 | 24 | 24 | 1.00 | 3.00 | 5.20 | 68.47 | 721.62 | 681.00 |
 
 Each arm has 24 observations. The first four count columns after n are trial counts. Turns, task calls, timings and characters are per-trial medians. **Next** requires a single copy at the first eligible request in the original turn and no extra copies later. A dash means no relevant submission or arrival.
 
-* Ack runs from submission start to the sender returning. It includes a new client and local bookkeeping for ContextPins, process startup for Task Channel and a warm connection for direct Steer. Separate target selection for ContextPins took a median 2.735 ms. Selection plus acknowledgment took 7.38 ms. These are medians over different per-trial quantities.
+* Ack runs from submission start to the sender returning. It includes a new client and local bookkeeping for ContextPins, process startup for Task Channel and a warm connection for direct Steer. Separate target selection for ContextPins took a median 2.65 ms. Selection plus acknowledgment took 8.035 ms. These are medians over different per-trial quantities.
 * Note runs from submission start to the first model request containing the note. It includes the artificial hold. Trial includes server startup, gates and scripted work through task completion. It excludes installation, teardown, independent grading and reopening or editing the receipt. Wall-clock results depend on machine load and synthetic delays. They cannot establish a speed advantage.
 * Wire chars measures one generated user message, including any prefix or recording command. For `double` that text was sent twice. This is neither a token count nor total protocol traffic. The median CLI message was 594 characters longer than the median short note in this setup. Paths and file options affect the length. The user types the requirement once. Native Steer needs one composer. Bound delivery needs an eligible server and a second terminal.
 * Across all 336 trials there were 360 turns, 1,056 task requests and 696 successful tool exits. None of the 336 gated commands was interrupted or repeated. The prompt wording and final model text were controlled. These trials cannot rank comprehension or instruction quality. The real terminal can also issue title requests, counted separately below.
@@ -109,6 +109,7 @@ The ordinary proof prompt and ContextPins each got a scripted final sentence nam
 | Check | Measured result |
 | --- | --- |
 | [Native composer and stop](../lab/independent/TUI_PROBE.md) | 105 initial terminal trials, 24 targeted stop trials and 36 direct rechecks. Finishing the turn between typing and submitting started a new turn 10/10 times. In six initial Enter trials a held model stream closed early. In the three overlaps with a running command that command still completed. No turn was aborted in those six. |
+| [Paste into an open terminal](../lab/independent/PASTE_PTY.md) | 18 trials with 42 task requests and 18 title requests. Submitting once delivered all four lines as one user item in 6/6. Repeating the action delivered two copies in 6/6. Pressing Enter after completion started a new turn in 6/6. The helper correctly kept delivery unconfirmed. |
 | [Installed helper in two terminals](../lab/independent/PRODUCT_PTY.md) | 36 trials covering 42 jobs. All 24 accepted notes appeared once in the next request. Six late submissions and six late drafts closed locally. Each of six unselected jobs got no note. No turn aborts. The scripted agent left the checks open. |
 | [Project skill in the terminal](../lab/independent/SKILL_PTY.md) | Across two builds the first prompt expanded the skill 12/12 times. First mention during Steer expanded it 0/12. Queuing it loaded it 12/12 times in turn two. Six repeated mentions retained the initial body once. Six controls never mentioned it. 108 task requests plus 48 automatic title calls. |
 | [Review in an existing thread](../lab/independent/RETURN_PTY.md) | 60 follow-up trials retained the note and earlier answer. After installation at task end, 12/12 typed or pasted complete prompts loaded the instructions. The picker sequence after a fresh install during or after the task joined the name to the question 12/12 times and omitted the skill body. |
@@ -142,7 +143,7 @@ The [18 separate return visits](../lab/review/RESULTS.md) compared a plain quest
 
 ## Installed package checks
 
-The matrix and terminal tests used the installed helper or source from revision `7429940`. The two Python versions used for the unit and recheck suites were 3.9.6 and 3.12.16 on macOS arm64. Each passed 103 unit tests and 12 terminal rechecks.
+The matrix, two-terminal delivery, skill inclusion and interactive demo used the installed helper or source from revision `86e0af1`. Studies of native controls and additional clients were independent earlier runs. The two Python versions used for the unit and recheck suites were 3.9.6 and 3.12.16 on macOS arm64. The release passed 109 unit tests and 12 terminal rechecks on each. Since the full matrix, the only change to executable code was a notice before manual paste and a correction to the deletion message. The installed release repeated the 24 ContextPins trials on [0.178.0](../lab/results/confirmation-178.jsonl) and [0.180.0](../lab/results/confirmation-180.jsonl). All 24 again completed one gate and one turn, reached the next request once, passed both checks and detected a stale recording after an edit. These confirmation trials are separate from the matrix. Reproduce each build with `python3 -B -m lab.compare --kinds contextpins --repeat 6 --entry "$CP" --codex "$CODEX"`, where the two variables are absolute paths to the installed helper and native CLI.
 
 The [interactive demo probe](../lab/independent/demo_pty.py) checks submission while a real command is open, a declined or failed local recheck, quit, timeout and the weak, ignored and late modes. All 17 paths per build matched the [0.178.0](../lab/independent/demo-178.jsonl) and [0.180.0](../lab/independent/demo-180.jsonl) expectations. The [12 isolated recheck tests](../lab/independent/recheck_pty.py) exercise a pseudo-terminal, invalid IDs, replacement projects, damaged records and edits. The [earlier lifecycle probe](../lab/independent/LIFECYCLE.md) covered launcher shutdown and socket cleanup.
 
