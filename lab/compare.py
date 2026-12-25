@@ -52,6 +52,7 @@ def trial(
             else shared(root, server.url, binary=codex)
         )
         with server, context as agent:
+            version = None if kind in PEERS else agent.info["userAgent"].split("/")[1].split()[0]
             agent.start(case.prompt)
             progress = work / "progress"
             wait_until(
@@ -92,6 +93,17 @@ def trial(
             released = time.monotonic()
             (work / "release").touch()
             metrics = agent.finish(kind)
+            if kind not in PEERS:
+                # Check thread and turn separately, even in the retained history.
+                started = [
+                    event["params"]["turn"]["id"]
+                    for event in agent.events
+                    if event.get("method") == "turn/started"
+                ]
+                if not started or started[0] != agent.turn or len(set(started)) != len(started):
+                    raise RuntimeError("Unexpected turn identities")
+                if any(c["turn"] not in started for c in script.calls):
+                    raise RuntimeError("Unknown request turn")
             elapsed = milliseconds(time.monotonic() - start)
             if server.errors:
                 raise RuntimeError(str(server.errors))
@@ -118,6 +130,8 @@ def trial(
             (work / "subject.py").write_bytes(final + b"\n# additional change\n")
             stale = report(saved)["check"]["state"]
         return dict(
+            codex=version,
+            same_thread=(None if kind in PEERS else all(c["thread"] == agent.thread for c in calls)),
             explicit_result=script.explicit_result,
             receipt=receipt,
             after_edit=stale,
@@ -187,6 +201,11 @@ def check(row):
             None if kind == "ignored-note" else "stale"
         )
         tests["no extra calls"] = row["calls"] == 3 and row["turns"] == 1 and row["user_items"] == 2
+    if kind not in PEERS:
+        tests["right thread"] = row.get("same_thread") is True
+        tests["request turns"] = row["turns_by_request"] == (
+            [1, 1, 1, 2, 2] if kind == "queue" else [1, 1, 1]
+        )
     if kind in (*PRODUCT, "proof"):
         tests["scripted test summary"] = row["explicit_result"] == (kind != "ignored-note")
     return [label for label, good in tests.items() if not good]

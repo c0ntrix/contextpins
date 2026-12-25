@@ -7,6 +7,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from textwrap import dedent
+from uuid import uuid4
 
 CONTEXT = (
     "Nur Kontext zum laufenden Auftrag. Führe deinen aktuellen Schritt zu Ende, "
@@ -87,22 +88,25 @@ class Case:
         return "python3 -c " + shlex.quote(code) + " && " + (proof_command or check)
 
     def holdouts(self, source):
-        # Only the synthetic solution file is copied. Run both oracles separately.
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "subject.py").write_bytes(source)
-            results = []
-            for name, check in [("goal", self.original_check), ("addition", self.extra_check)]:
-                (root / (name + ".py")).write_text(dedent(check), encoding="utf-8")
+        # A clean exit during import (e.g. unittest.main()) can skip every assertion.
+        # Require a fresh completion marker after each oracle. Only run trusted code.
+        results = []
+        for name, check in [("goal", self.original_check), ("addition", self.extra_check)]:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "subject.py").write_bytes(source)
+                marker = root / (".completed-" + uuid4().hex)
+                payload = dedent(check) + f'\nfrom pathlib import Path\nPath({marker.name!r}).touch()\n'
+                (root / (name + ".py")).write_text(payload, encoding="utf-8")
                 run = subprocess.run(
-                    [sys.executable, "-B", name + ".py"],
+                    [sys.executable, "-B", "-S", name + ".py"],
                     cwd=root,
                     capture_output=True,
                     timeout=5,
                     env={"PATH": "/usr/bin:/bin", "HOME": tmp},
                 )
-                results.append(run.returncode == 0)
-            return tuple(results)
+                results.append(run.returncode == 0 and marker.is_file())
+        return tuple(results)
 
 
 IMPORT = Case(
