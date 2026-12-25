@@ -41,17 +41,21 @@ The initial batch has 84 direct trials (28 cases, three timing profiles), plus 2
 
 * Enter delays for the three timing profiles were 808, 435 and 148 ms after submission, including the deliberate gate. From gate release they were 26, 22 and 21 ms. These tiny samples measure this machine and local peer.
 * A message composed before completion and submitted after completion started a new turn in all six direct and Unix trials of that race. A current draft confers no target binding.
-* Enter closed both kinds of held stream early in all six direct trials. Neither no input nor Tab closed either stream early in 12 matched controls. In all three overlaps with an executing shell, the command still finished once.
+* Enter closed both kinds of held stream early in all six direct trials. Neither no input nor Tab closed either stream early in 12 matched controls. In all three overlaps with an executing shell, the command still finished once. None of the six early stream closures aborted a turn.
 * In the history case, the note was present in two consecutive requests with one user item ID. Deliberate duplicate submission created two user item IDs in the next request. Hitting Enter a second time on an empty field created only one.
 * Preinstalled skill, typed or selected via the actual picker, gave zero automatic body expansions during steer in all 12 direct and Unix trials. The user message did include the dollar-name. The body appeared at initial invocation (3/3 direct) and on a queued follow-up (3/3 direct), also when installed during a running command and then queued (6/6 direct and Unix). A real model could still choose to open the listed file. No such decision was simulated here.
 * An Enter steer followed by Esc aborted the original turn and started a new one with the pending note in all three initial trials. Tab followed by Esc and Enter followed by Ctrl+C had no immediate new request in this observation window.
 
 ### Why stop is a separate control
 
-The initial assertion assumed a turn abort would always prevent the gated command from finishing. The raw `errors` field preserves the 11 failed expectations among 12 interruption trials. The shell wrote its final marker and returned exit code 0 in those 11. No other baseline expectations failed. This led to a new prospective check for the abort event **before** the release file exists. The current `--check` requires this ordering and records either observed command outcome separately. It does not interpret turn abort as confirmation that a shell process has stopped.
+The initial assertion assumed a turn abort would always prevent the gated command from finishing. The raw `errors` field preserves the 11 trials with failed checks among 12 interruption trials. The shell wrote its final marker and returned exit code 0 in those 11. No other baseline expectations failed. This led to a new prospective check for the abort event **before** the release file exists. The current `--check` requires this ordering and records either observed command outcome separately. It does not interpret turn abort as confirmation that a shell process has stopped.
 
 ```sh
 python3 tui_probe.py --check --repeat 6 --cases escape enter-esc tab-esc enter-ctrlc > stop-recheck.jsonl
 ```
 
 In the bundled `stop-recheck.jsonl`, all 24 trials had a recorded turn abort before release. In 22 of 24, the command then wrote `end` and exited 0. The two missing final markers were both early plain Esc submissions, 80 and 82 ms after the gate was observed. This sample establishes no universal timing threshold. Six of six Enter→Esc trials sent the note as a new task. Check actual processes and side effects independently whenever stopping matters.
+
+### Direct rechecks
+
+The [0.178.0 recheck](tui-recheck.jsonl) and the [0.180.0 subset](tui-180.jsonl) each cover nine direct cases twice. Four more messages typed before completion and submitted afterwards all started a second turn. Across the two rechecks, all four Enter submissions during an active tool stream closed that stream early. None of four no-input controls did. All eight commands in these stream cases finished once. Across all 36 rechecks, 34 had an observed final marker. One Escape case per build had no final marker. The two rechecks do not repeat the full matrix.
