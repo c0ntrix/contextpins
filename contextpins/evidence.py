@@ -35,6 +35,7 @@ _OUTCOMES = (
     "skipped",
     "error",
     "empty",
+    "rebound",
     "shadow",
     "unawaited",
     "test_drift",
@@ -72,6 +73,7 @@ _RESULTS = {
     "error": ("error", "The test or its runner raised an error."),
     "timeout": ("error", "The test exceeded 60 seconds."),
     "empty": ("invalid", "Check the test ID. One named method must finish once and return None."),
+    "rebound": ("invalid", "The executed method could not be matched to the named test definition."),
     "shadow": ("invalid", "A module with the watched name loaded from another location."),
     "unawaited": ("invalid", "The test left a coroutine unawaited."),
     "changing": ("stale", "The receipt changed during inspection. Check again."),
@@ -162,7 +164,14 @@ def check_definition(root, test):
         for n in node.body
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == method
     ]
-    if len(classes) > 1 or len(definitions) > 1:
+    aliases = any(
+        isinstance(target, ast.Name) and target.id == method
+        for node in classes
+        for statement in node.body
+        if isinstance(statement, ast.Assign)
+        for target in statement.targets
+    )
+    if len(classes) > 1 or len(definitions) > 1 or aliases:
         raise ValueError("Ambiguous test. Define the named class and method only once.")
     if not definitions:
         raise ValueError("Test not found. Pin a method defined directly on a test class in that file.")
@@ -268,7 +277,7 @@ def _run_one(name, watches=(), test_sha256=None, fixtures=()):
     if test_sha256 and _digest(root, _module(name)) != test_sha256:
         return "test_drift"
     try:
-        check_definition(root, name)
+        path, line, _ = check_definition(root, name)
     except ValueError:
         return "empty"
     sys.path.insert(0, str(root))
@@ -288,6 +297,17 @@ def _run_one(name, watches=(), test_sha256=None, fixtures=()):
     fn = vars(case).get(method)
     if not inspect.isfunction(fn) or fn.__module__ != module:
         return "empty"
+    # A test ID is a lookup key. An alias or a class decorator can bind that
+    # key to another method even if the source contains exactly one definition.
+    body = inspect.unwrap(fn)
+    if (
+        not inspect.isfunction(body)
+        or body.__qualname__ != f"{cls}.{method}"
+        or body.__code__.co_name != method
+        or body.__code__.co_firstlineno != line
+        or Path(body.__code__.co_filename) != root / path
+    ):
+        return "rebound"
     if inspect.isgeneratorfunction(fn) or inspect.isasyncgenfunction(fn):
         return "empty"
     if inspect.iscoroutinefunction(fn) and not issubclass(case, unittest.IsolatedAsyncioTestCase):
@@ -328,8 +348,26 @@ def _run_one(name, watches=(), test_sha256=None, fixtures=()):
     # This interpreter handles just one case. Count uncaught background errors
     # without persisting exception messages or other potentially sensitive text.
     threading.excepthook = lambda args: crashed.set()
+    # A wrapper may copy the metadata yet skip the method. Observe only its
+    # code identity, only for wrapped tests, in this single-use interpreter.
+    invoked = fn is body
+    code = body.__code__
+
+    def observe_call(frame, event, arg):
+        nonlocal invoked
+        if event == "call" and frame.f_code is code:
+            invoked = True
+
     with warnings.catch_warnings(record=True) as seen:
-        unittest.TestSuite([test]).run(result)
+        if fn is body:
+            unittest.TestSuite([test]).run(result)
+        else:
+            previous = sys.getprofile()
+            try:
+                sys.setprofile(observe_call)
+                unittest.TestSuite([test]).run(result)
+            finally:
+                sys.setprofile(previous)
     missed = bool(missing)
     missing.clear()
     if result.errors:
@@ -338,6 +376,8 @@ def _run_one(name, watches=(), test_sha256=None, fixtures=()):
         return "fail"
     if result.skipped or result.expectedFailures:
         return "skipped"
+    if not invoked:
+        return "rebound"
     if result.testsRun != 1 or len(result.successes) != 1 or result.successes[0] is not test:
         return "empty"
     if completed != [True] or test.id() != name:

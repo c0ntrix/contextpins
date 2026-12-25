@@ -193,6 +193,7 @@ class Evidence(unittest.TestCase):
         for body in (
             "    def test_rule(self): pass\n",
             "class Case(unittest.TestCase):\n    def test_rule(self): pass\n",
+            "    def test_sample(self): pass\n    test_rule = test_sample\n",
         ):
             self.example("self.fail()")
             with self.source.open("a") as out:
@@ -200,6 +201,29 @@ class Evidence(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Ambiguous test"):
                 evidence.check_definition(self.root, TEST)
             self.assertEqual(self.run_test()["state"], "invalid")
+
+    def test_runtime_alias_cannot_pass_as_the_reviewed_test(self):
+        self.example("self.fail()")
+        with self.source.open("a") as out:
+            out.write("    def test_sample(self): pass\nCase.test_rule = Case.test_sample\n")
+        evidence.check_definition(self.root, TEST)
+        result = self.run_test()
+        self.assertEqual(result["state"], "invalid")
+        self.assertIn("definition", result["detail"])
+
+    def test_decorator_must_actually_call_the_reviewed_test(self):
+        for action, expected in (("pass", "invalid"), ("fn(self)", "fail")):
+            with self.subTest(action=action):
+                self.example(
+                    "self.fail()",
+                    "@wrap",
+                    "import functools\n"
+                    "def wrap(fn):\n"
+                    "    @functools.wraps(fn)\n"
+                    f"    def wrapped(self): {action}\n"
+                    "    return wrapped",
+                )
+                self.assertEqual(self.run_test()["state"], expected)
 
     def test_uncaught_background_failure_cannot_pass(self):
         self.example(
