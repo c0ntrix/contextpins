@@ -63,6 +63,7 @@ _RESULTS = {
     "open": ("open", "No test recorded."),
     "pending": ("error", "No final result. The run may be in progress or interrupted."),
     "superseded": ("stale", "The original recording changed before launch. No local test ran."),
+    "earlier": ("stale", "This local result belongs to an earlier or missing recording."),
     "pass": ("pass", "One named test passed."),
     "no_fixture": (
         "open",
@@ -476,9 +477,12 @@ def _validate_receipt(data, uid, *, local=False):
     fields = {"contextpins_v1", "thread", "at", "test", "watches", "result"}
     error = "Damaged or unfamiliar receipt. Inspect .contextpins manually."
     if local:
-        fields.add("local_recheck")
+        fields.update(("local_recheck", "recording_sha256"))
         if data.get("local_recheck") is not True or data.get("thread") is not None:
             raise ValueError("Expected a separate local recheck.")
+        fingerprint = data.get("recording_sha256")
+        if not isinstance(fingerprint, str) or not re.fullmatch("[0-9a-f]{64}", fingerprint):
+            raise ValueError(error)
     if not fields.issubset(data):
         raise ValueError(error)
     result, names, when = data["result"], data["watches"], data["at"]
@@ -554,6 +558,11 @@ def _receipt(root, note_id, create=False, *, storage=None):
             except RecursionError:
                 raise ValueError("Malformed receipt.") from None
         yield path, data
+
+
+def _recording_key(data):
+    """Include the run time, outcome, method and scope, even when no file changed."""
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode("ascii")).hexdigest()
 
 
 def _write(path, data):
@@ -680,6 +689,7 @@ def record(
     data = dict(contextpins_v1=note_id, thread=thread, at=at, test=test, watches=names)
     if storage is not None:
         data["local_recheck"] = True
+        data["recording_sha256"] = _recording_key(recheck.original)
     if fixtures:
         data["fixture_checks"] = sorted(fixtures)
     pending = dict(data, result="pending", run=str(uuid4()))
@@ -727,6 +737,10 @@ def record(
         _write(path, dict(data, result=result))
     if problem is not None:
         raise problem
+    if recheck and result != "superseded":
+        with _receipt(root, note_id) as (_, current):
+            if current != recheck.original:
+                return _report("earlier", test, names, at)
     return _report(result, test, names, at, changed)
 
 
@@ -742,6 +756,12 @@ def inspect_receipt(
                         return None
                     return _report("open", pin["test"], pin["watches"])
             report = _inspect_snapshot(root, data, pin, thread, not_before)
+            if storage is not None and report["state"] != "invalid":
+                with _receipt(root, note_id) as (_, task):
+                    if not task or _recording_key(task) != data["recording_sha256"]:
+                        report = _report("earlier", data["test"], data["watches"], data["at"])
+                        report["previous_state"] = _RESULTS[data["result"]][0]
+                        report["detail"] += " Previous result " + report["previous_state"].upper() + "."
             # Hashing can take longer than a rerun. Do not return an obsolete
             # result or block writers while reading project files.
             with _receipt(root, note_id, storage=storage) as (_, current):

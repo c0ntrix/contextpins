@@ -238,6 +238,55 @@ class Recheck(unittest.TestCase):
         self.assertEqual(self.original.read_bytes(), latest)
         self.assertEqual(self.local.read_bytes(), self.first)
 
+    def test_local_pass_does_not_clear_a_replacement_recording(self):
+        with self.module.open("a") as out:
+            out.write("    def test_real(self): self.fail()\n")
+        self.setup_note(fixed=False)
+        self.assertEqual(self.replay(), 0)
+        saved = self.local.read_bytes()
+        evidence.record(
+            self.root,
+            self.row["id"],
+            "test_import.Invoices.test_real",
+            [self.source.name],
+            expected_fixtures=self.row["pin"]["fixtures"],
+        )
+        item = report(self.row, self.book.rechecks)
+        self.assertEqual(item["check"]["state"], "fail")
+        self.assertEqual(item["local_check"]["state"], "stale")
+        self.assertEqual(item["local_check"]["previous_state"], "pass")
+        self.assertIn("earlier", item["local_check"]["detail"])
+        self.assertEqual(self.local.read_bytes(), saved)
+        self.original.unlink()
+        item = report(self.row, self.book.rechecks)
+        self.assertEqual(item["check"]["state"], "open")
+        self.assertEqual(item["local_check"]["state"], "stale")
+
+    def test_a_new_run_of_the_same_method_needs_its_own_recheck(self):
+        self.setup_note()
+        self.assertEqual(self.replay(), 0)
+        self.original.write_text(json.dumps(dict(json.loads(self.first), result="fail")))
+        item = report(self.row, self.book.rechecks)
+        self.assertEqual(item["local_check"]["state"], "stale")
+        self.first = self.original.read_bytes()
+        self.assertEqual(self.replay(), 0)
+        item = report(self.row, self.book.rechecks)
+        self.assertEqual(item["local_check"]["state"], "pass")
+        self.assertNotIn("previous_state", item["local_check"])
+
+    def test_replacement_during_recheck_never_reports_current_pass(self):
+        self.setup_note()
+        run = evidence._run
+
+        def finish(*args):
+            outcome = run(*args)
+            self.original.write_text(json.dumps(dict(json.loads(self.first), result="fail")))
+            return outcome
+
+        with patch.object(evidence, "_run", finish):
+            self.assertEqual(self.replay(), 1)
+        self.assertEqual(report(self.row, self.book.rechecks)["local_check"]["state"], "stale")
+
     def test_rejects_receipt_change_during_review(self):
         self.setup_note()
         changed = dict(json.loads(self.first), result="fail")

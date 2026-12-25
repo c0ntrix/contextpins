@@ -155,6 +155,17 @@ class Book:
             raise ValueError("Use one unambiguous note ID in this project.")
         return rows
 
+    def short_id(self, row):
+        uid = row["id"]
+        matches = self.db.execute(
+            "SELECT id FROM notes WHERE root=? AND id LIKE ? AND id!=?",
+            (row["root"], uid[:8] + "%", uid),
+        ).fetchall()
+        digits = 8
+        while digits < len(uid) and any(m[0].startswith(uid[:digits]) for m in matches):
+            digits += 1
+        return uid[:digits]
+
     def _transition(self, uid, old, new):
         if (old, new) not in {
             ("draft", "closed"),

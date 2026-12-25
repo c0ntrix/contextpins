@@ -83,9 +83,8 @@ def show(item, *, job="", digits=8):
             print("  Files  " + ", ".join(clean(x) for x in local["watches"]))
 
 
-def show_notes(rows, items):
+def show_notes(rows, items, *, digits=8):
     """Keep delivery and both kinds of evidence visible across parallel tasks."""
-    digits = 8
     while digits < 36 and len({i["id"][:digits] for i in items}) < len(items):
         digits += 1
     table = [("Note ID", "Job", "Delivery", "Recorded", "Local recheck")]
@@ -218,9 +217,9 @@ def _send(book, row, entry):
         row = deliver(book, row, entry)
     except Unavailable:
         current = book.items(Path(row["root"]), row["id"])[0]
-        show(report(current))
+        show(report(current), digits=len(book.short_id(current)))
         raise
-    show(report(row))
+    show(report(row), digits=len(book.short_id(row)))
     return 0 if row["state"] == "accepted" else 2
 
 
@@ -241,7 +240,7 @@ def _recheck(book, root, row, *, demo=False):
     plan = evidence.recheck_plan(*args)
     pin = plan.pin
     print("Project  " + clean(root))
-    print(f"Note     {uid[:8]}   " + clean(row["text"]))
+    print(f"Note     {book.short_id(row)}   " + clean(row["text"]))
     print("Test     " + clean(pin["test"]))
     path, line, _ = plan.location
     print(f"Source   {clean(path)}:{line}")
@@ -278,7 +277,7 @@ def _recheck(book, root, row, *, demo=False):
         )
     print("Local recheck ", result["state"].upper(), clean(result["detail"]))
     if not demo:
-        print("Use contextpins status " + uid[:8] + " to see both results.")
+        print("Use contextpins status " + book.short_id(row) + " to see both results.")
     return 0 if result["state"] == "pass" else 1
 
 
@@ -324,7 +323,7 @@ def run(args, entry):
             expected_fixtures=fixtures,
         )
         print("Test run ", result["state"].upper(), clean(args.test), result["detail"])
-        print("Use contextpins status to check the note and watched files.")
+        print("This is a test result only. Use contextpins status to verify the note and files.")
         return 0 if result["state"] == "pass" else 1
     if cmd in ("targets", "note"):
         skipped = []
@@ -378,14 +377,14 @@ def run(args, entry):
             row, new = book.create(root, target, text, pin)
             if manual:
                 print(
-                    f"\n{row['id'][:8]}   Copy the text below into native Steer. No automatic delivery.\n"
+                    f"\n{book.short_id(row)}   Copy the text below into native Steer. No automatic delivery.\n"
                 )
                 print(compose(row, entry))
                 return 0
             if not new:
                 print("Identical note already exists. No duplicate sent.")
             if args.draft or not new:
-                show(report(row))
+                show(report(row), digits=len(book.short_id(row)))
                 return 0 if row["state"] == ("draft" if args.draft else "accepted") else 2
             return _send(book, row, entry)
     if cmd in ("status", "recheck") and not (home() / "notes.sqlite3").exists():
@@ -401,7 +400,7 @@ def run(args, entry):
                 print(json.dumps(items))
             else:
                 print(f"{clean(root)}   ·   {len(rows)} local note(s)")
-                show_notes(rows, items)
+                show_notes(rows, items, digits=max(8, len(args.id or "")))
                 if any(
                     c and c["state"] == "pass" for i in items for c in (i["check"], i["local_check"])
                 ):
@@ -416,7 +415,7 @@ def run(args, entry):
             return _recheck(book, root, row)
         if cmd == "send":
             if row["state"] != "draft":
-                show(report(row))
+                show(report(row), digits=len(book.short_id(row)))
                 raise ValueError("This note cannot be sent again.")
             return _send(book, row, entry)
         retained = book.discard(row, purge=cmd == "forget")

@@ -92,6 +92,19 @@ class Commands(unittest.TestCase):
             self.assertIn("[" + label + "]", output)
             self.assertNotIn("Note ID", output)
 
+    def test_extended_ids_stay_usable_in_single_note_views(self):
+        ids = ["abcdef12-" + str(i) + "234-4af1-8078-123456789abc" for i in (1, 2)]
+        with Book(self.state) as book, patch("contextpins.notes.uuid4", side_effect=ids):
+            rows = [book.create(self.root, self.target, uid, self.pin)[0] for uid in ids]
+            for row, uid in zip(rows, ids):
+                self.assertEqual(book.short_id(row), uid[:10])
+        self.invoke("status", "abcdef12", exit=2)
+        summary = self.invoke("status")
+        for uid in ids:
+            action = "contextpins withdraw " + uid[:10]
+            self.assertIn(action, summary)
+            self.assertIn(action, self.invoke("status", uid[:10]))
+
     def test_repeatable_install_does_not_overwrite(self):
         one, two = self.temp / "my tools", self.temp / "elsewhere"
         result = self.invoke("install", str(one))
