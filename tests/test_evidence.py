@@ -209,10 +209,15 @@ class Evidence(unittest.TestCase):
         evidence.check_definition(self.root, TEST)
         result = self.run_test()
         self.assertEqual(result["state"], "invalid")
-        self.assertIn("definition", result["detail"])
+        self.assertIn("binding", result["detail"])
 
-    def test_decorator_must_actually_call_the_reviewed_test(self):
-        for action, expected in (("pass", "invalid"), ("fn(self)", "fail")):
+    def test_custom_wrappers_cannot_stand_in_for_the_reviewed_test(self):
+        for action in (
+            "pass",
+            "fn(self)",
+            "fn(self).close()",
+            "try: fn(self)\n        except AssertionError: pass",
+        ):
             with self.subTest(action=action):
                 self.example(
                     "self.fail()",
@@ -220,10 +225,23 @@ class Evidence(unittest.TestCase):
                     "import functools\n"
                     "def wrap(fn):\n"
                     "    @functools.wraps(fn)\n"
-                    f"    def wrapped(self): {action}\n"
+                    f"    def wrapped(self):\n        {action}\n"
                     "    return wrapped",
                 )
-                self.assertEqual(self.run_test()["state"], expected)
+                if ".close()" in action:
+                    self.source.write_text(
+                        self.source.read_text().replace("def test_rule", "async def test_rule")
+                    )
+                evidence.check_definition(self.root, TEST)
+                self.assertEqual(self.run_test()["state"], "invalid")
+
+    def test_standard_patch_and_stacked_patches(self):
+        self.example(
+            "self.assertEqual(subject.value, 3)",
+            "@patch('subject.value', 3)\n    @patch('subject.value', 2)",
+            "from unittest.mock import patch",
+        )
+        self.assertEqual(self.run_test()["state"], "pass")
 
     def test_uncaught_background_failure_cannot_pass(self):
         self.example(

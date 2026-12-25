@@ -74,7 +74,10 @@ _RESULTS = {
     "error": ("error", "The test or its runner raised an error."),
     "timeout": ("error", "The test exceeded 60 seconds."),
     "empty": ("invalid", "Check the test ID. One named method must finish once and return None."),
-    "rebound": ("invalid", "The executed method could not be matched to the named test definition."),
+    "rebound": (
+        "invalid",
+        "Cannot verify the method binding. Use a direct test or unittest.mock.patch.",
+    ),
     "shadow": ("invalid", "A module with the watched name loaded from another location."),
     "unawaited": ("invalid", "The test left a coroutine unawaited."),
     "changing": ("stale", "The receipt changed during inspection. Check again."),
@@ -309,8 +312,20 @@ def _run_one(name, watches=(), test_sha256=None, fixtures=()):
         or Path(body.__code__.co_filename) != root / path
     ):
         return "rebound"
-    if inspect.isgeneratorfunction(fn) or inspect.isasyncgenfunction(fn):
+    if inspect.isgeneratorfunction(body) or inspect.isasyncgenfunction(body):
         return "empty"
+    if fn is not body and not getattr(fn, "__unittest_skip__", False):
+        # A custom wrapper can swallow assertions or close an async method
+        # without awaiting it. Support only the standard patch decorator here.
+        from unittest.mock import patch
+
+        if (
+            fn.__wrapped__ is not body
+            or fn.__code__.co_filename != patch.__code__.co_filename
+            or not getattr(fn, "patchings", None)
+            or inspect.iscoroutinefunction(fn) != inspect.iscoroutinefunction(body)
+        ):
+            return "rebound"
     if inspect.iscoroutinefunction(fn) and not issubclass(case, unittest.IsolatedAsyncioTestCase):
         return "empty"
     test = case(method)
@@ -349,26 +364,8 @@ def _run_one(name, watches=(), test_sha256=None, fixtures=()):
     # This interpreter handles just one case. Count uncaught background errors
     # without persisting exception messages or other potentially sensitive text.
     threading.excepthook = lambda args: crashed.set()
-    # A wrapper may copy the metadata yet skip the method. Observe only its
-    # code identity, only for wrapped tests, in this single-use interpreter.
-    invoked = fn is body
-    code = body.__code__
-
-    def observe_call(frame, event, arg):
-        nonlocal invoked
-        if event == "call" and frame.f_code is code:
-            invoked = True
-
     with warnings.catch_warnings(record=True) as seen:
-        if fn is body:
-            unittest.TestSuite([test]).run(result)
-        else:
-            previous = sys.getprofile()
-            try:
-                sys.setprofile(observe_call)
-                unittest.TestSuite([test]).run(result)
-            finally:
-                sys.setprofile(previous)
+        unittest.TestSuite([test]).run(result)
     missed = bool(missing)
     missing.clear()
     if result.errors:
@@ -377,8 +374,6 @@ def _run_one(name, watches=(), test_sha256=None, fixtures=()):
         return "fail"
     if result.skipped or result.expectedFailures:
         return "skipped"
-    if not invoked:
-        return "rebound"
     if result.testsRun != 1 or len(result.successes) != 1 or result.successes[0] is not test:
         return "empty"
     if completed != [True] or test.id() != name:
