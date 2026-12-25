@@ -56,6 +56,8 @@ You can combine these options. Use `--test` for a test method defined in a file 
 
 Use `--watch` for implementation files that should be edited as part of the task. These are hashed when the test runs. Repeat either file option as needed. If you omit the test or watches, the generated request asks the agent to choose. Manual `paste` accepts the same options. Keep test, implementation and fixture files distinct.
 
+For `--fixture`, have the test open the actual file in Python and assert what the program does with its contents. A passing test that only uses a sample leaves the item **OPEN** if a pinned input was missed. The isolated test worker looks for a Python [open event](https://docs.python.org/3/library/audit_events.html) in read mode for each pinned path while the single test suite runs, including setup and teardown. It keeps no access log. An import-time read, native library, `os.open`, subprocess or path alias can evade observation. Even an unsuccessful open attempt can emit this event. A test could open the file, discard its contents and pass. Review the actual assertion. The [Python audit hook](https://docs.python.org/3/library/sys.html#sys.addaudithook) lives only inside that disposable worker.
+
 Review the generated instruction before using it. It asks the agent to run a command like
 
 ```sh
@@ -81,7 +83,7 @@ Only run trusted tests. Python's isolated mode reduces import surprises. Tests s
 
 | Evidence | What is known |
 | --- | --- |
-| OPEN | No local test result. The agent may have tested another way. |
+| OPEN | No local test result, or the test passed without observed open requests for all pinned inputs. Read the detail. |
 | PASS | The named method passed and the test and watched files have matching contents. |
 | STALE | The test or a watched file changed, is unavailable or predates the note. Rerun the appropriate check. |
 | FAIL | The test failed. |

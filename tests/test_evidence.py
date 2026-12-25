@@ -363,6 +363,62 @@ class Evidence(unittest.TestCase):
             evidence.record(self.root, "../wrong", TEST, WATCH)
         self.assertFalse(self.store.exists())
 
+    def test_receipt_requires_python_open_attempts_for_all_pinned_inputs(self):
+        fixed = ["legacy data.csv", "year.csv"]
+        for name in fixed:
+            (self.root / name).write_bytes(b"old")
+        read = "self.assertEqual(Path('legacy data.csv').read_bytes(), b'old')"
+        second = "self.assertEqual(Path('year.csv').read_text(), 'old')"
+        for body, before, state in (
+            (PASS, "", "open"),
+            (read, "", "open"),
+            (second, "Path('legacy data.csv').read_bytes()", "open"),
+            (read + "; Path('year.csv').open('a').close()", "", "open"),
+            (read + "; " + second, "", "pass"),
+            ("self.fail()", "", "fail"),
+            ("self.skipTest('later')", "", "skipped"),
+            # A request to open a file cannot establish that its contents were tested.
+            ("Path('legacy data.csv').open().close(); Path('year.csv').open().close()", "", "pass"),
+        ):
+            with self.subTest(body=body):
+                self.example(body, before=before)
+                self.pin = evidence.make_pin(self.root, TEST, WATCH, fixed)
+                result = evidence.record(
+                    self.root, self.note, TEST, WATCH, expected_fixtures=self.pin["fixtures"]
+                )
+                self.assertEqual(result["state"], state)
+                self.assertEqual(result, self.status())
+        self.assertEqual(evidence.record(self.root, self.note, TEST, WATCH + fixed)["state"], "pass")
+        self.assertEqual(self.status()["state"], "open")
+        (self.root / fixed[0]).write_text("different")
+        self.assertEqual(self.status()["state"], "stale")
+
+    def test_open_observation_checks_actual_path_and_distinguishes_data_from_code(self):
+        fixed = ["json.py"]
+        (self.root / "json.py").write_text("original")
+        (self.root / "samples/tools").mkdir(parents=True)
+        (self.root / "samples/json.py").write_text("other")
+        (self.root / "tools").symlink_to("samples/tools", target_is_directory=True)
+        for path, state in (
+            ("json.py", "pass"),
+            ("samples/../json.py", "pass"),
+            ("tools/../json.py", "open"),
+        ):
+            with self.subTest(path=path):
+                self.example(f"self.assertTrue(Path({path!r}).read_text())")
+                self.pin = evidence.make_pin(self.root, TEST, WATCH, fixed)
+                check = evidence.record(
+                    self.root, self.note, TEST, WATCH, expected_fixtures=self.pin["fixtures"]
+                )
+                self.assertEqual(check["state"], state)
+                self.assertEqual(check, self.status())
+        data = json.loads(self.path.read_text())
+        del data["fixture_checks"]
+        self.path.write_text(json.dumps(data))
+        self.assertEqual(self.status()["state"], "invalid")
+        with self.assertRaises(ValueError):
+            evidence.remove_receipt(self.root, self.note)
+
     def test_private_receipt_and_safe_removal(self):
         self.run_test()
         self.assertEqual(self.store.stat().st_mode & 0o777, 0o700)

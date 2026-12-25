@@ -241,6 +241,10 @@ def compose(row, entry):
         instructions.append(
             "replace SOURCE_FILE with the implementation path, repeating --watch for other relevant source and input files"
         )
+    if pin.get("fixtures"):
+        instructions.append(
+            "have that test open each pinned input in Python and assert the behavior on its contents"
+        )
     how = ("Please " + " and ".join(instructions) + ". ") if instructions else ""
     return (
         "Additional context. Finish the current safe step and keep the original goal.\n"
@@ -302,7 +306,7 @@ def report(row):
         thread=binding.get("thread"),
         turn=binding.get("turn"),
         check=check,
-        selection="pinned" if pin["test"] and check.get("test") == pin["test"] else "agent-selected",
+        selection="pinned" if pin["test"] and check.get("test") == pin["test"] else "unpinned",
         pinned_test=pin["test"],
         pinned_watches=sorted(set(pin["watches"]).union(pin.get("fixtures", {})))
         if pin["watches"]

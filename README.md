@@ -57,8 +57,8 @@ The demo uses a **real local Codex runtime with a scripted model**, an isolated 
 
 ```text
 PASS   One named test passed.
-test_change.Change.test_requirement  (agent-selected)
-Watched  subject.py  (agent-selected)
+test_change.Change.test_requirement  (unpinned)
+Watched  subject.py  (unpinned)
 ...
 Original goal   PASS    Addition   PASS
 STALE   subject.py changed. Rerun the named test.
@@ -85,9 +85,11 @@ If an existing input file matters, pin its contents before sending. You can leav
 contextpins note --fixture archive-2019.csv
 ```
 
+If the test passes on a sample and Python never reports an attempt to open the pinned file for reading, the note stays **OPEN**. Opening a file alone cannot prove the test used its contents. Check the assertion.
+
 The note and recording command go to your configured model. Only use trusted tests. See [what is stored and sent](docs/usage.md#storage-and-cleanup).
 
-**On return.** Run `contextpins status`. Read delivery and test status separately. Accepted means the server confirmed the selected turn. Open means there is no recorded result. A pass means one named test ran successfully and the listed file contents still match. A watched file can be unrelated to the test. Review both.
+**On return.** Run `contextpins status`. Read delivery and test status separately. Accepted means the server confirmed the selected turn. Open means a test result or evidence for the pinned file is missing. A pass means one named test ran successfully and the listed file contents still match. A watched file can be unrelated to the test. Review both.
 
 Already in an ordinary private CLI or Desktop session? Stay there and use Steer. For an optional local record, `contextpins paste` prints a request you can paste yourself. Manual delivery and the target remain unconfirmed. See [existing sockets, drafts and pinned tests](docs/usage.md).
 

@@ -22,6 +22,13 @@ def stamp(when):
     return datetime.fromtimestamp(when).astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
 
 
+def local_name(value):
+    """Accept the relative prefix commonly added by shell completion."""
+    while value.startswith("./"):
+        value = value[2:]
+    return value
+
+
 def target_label(target):
     title = clean(target.title)[:75] or "Untitled task"
     label = session.label_for(target.socket)
@@ -58,7 +65,7 @@ def show(item):
         print(
             "  Watched  "
             + ", ".join(clean(x) for x in watches)
-            + ("  (pinned)" if pinned else "  (agent-selected)")
+            + ("  (pinned)" if pinned else "  (unpinned)")
         )
     if pinned_sources and pinned_sources != watches:
         print("  Expected files  " + ", ".join(clean(x) for x in pinned_sources))
@@ -101,12 +108,17 @@ def _parser():
         p.add_argument("--test", help="pin an existing unittest ID, e.g. test_csv.File.test_old")
         p.add_argument(
             "--fixture",
+            type=local_name,
             action="append",
             default=[],
             help="pin an existing input file before sending, repeatable",
         )
         p.add_argument(
-            "--watch", action="append", default=[], help="watch a file after the test, repeatable"
+            "--watch",
+            type=local_name,
+            action="append",
+            default=[],
+            help="watch a file after the test, repeatable",
         )
         p.add_argument("message", nargs="?", help="or type after viewing the target")
     status = commands.add_parser("status", help="check local receipts without running tests")
@@ -126,7 +138,7 @@ def _parser():
     record = commands.add_parser("record", help="run one trusted unittest and save a local result")
     record.add_argument("id")
     record.add_argument("test")
-    record.add_argument("--watch", action="append", required=True)
+    record.add_argument("--watch", type=local_name, action="append", required=True)
     record.add_argument("--expect-thread", help="require the selected Codex thread")
     record.add_argument("--project-key", help="require the original project directory")
     record.add_argument("--test-sha256", help="require the original pinned test file")

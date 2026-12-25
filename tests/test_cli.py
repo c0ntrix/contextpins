@@ -271,20 +271,24 @@ class Commands(unittest.TestCase):
             "class Check(unittest.TestCase):\n"
             "    def test_it(self): self.assertEqual(source.value,Path('old.txt').read_text())\n"
         )
-        instruction = self.invoke("paste", "--fixture", "old.txt", "Old input still matters")
+        instruction = self.invoke("paste", "--fixture", "./old.txt", "Old input still matters")
         command = shlex.split(
             instruction.splitlines()[-1]
             .replace("TEST_ID", "test_it.Check.test_it")
-            .replace("SOURCE_FILE", "source.py")
+            .replace("SOURCE_FILE", "./source.py")
         )
         self.invoke(*command[3:])
         status = self.invoke("status")
         self.assertIn("PASS   One named test passed.", status)
         self.assertIn("Pinned input  old.txt", status)
-        self.assertIn("Watched  source.py  (agent-selected)", status)
+        self.assertIn("Watched  source.py  (unpinned)", status)
         self.assertEqual(status.count("old.txt"), 1)
         f.write_text("b")
-        self.assertIn("STALE", self.invoke("status"))
+        self.assertIn("Changed or unavailable  old.txt", self.invoke("status"))
+        (self.root / "source.py").write_text("value = 'b'")
+        check = json.loads(self.invoke("status", "--json"))[0]["check"]
+        self.assertEqual(check["state"], "stale")
+        self.assertEqual(check["changed_or_missing"], ["old.txt", "source.py"])
         f.unlink()
         self.assertIn("missing", self.invoke(*command[3:], exit=1))
         self.assertEqual(json.loads(self.invoke("status", "--json"))[0]["check"]["state"], "stale")

@@ -25,20 +25,35 @@ from uuid import UUID, uuid4
 _MARKER = b"# ContextPins local receipts v1\n*\n"
 _LIMIT = 65536
 _TIMEOUT = 60
-_OUTCOMES = ("pass", "fail", "skipped", "error", "empty", "shadow", "unawaited", "test_drift")
+_OUTCOMES = (
+    "pass",
+    "fail",
+    "skipped",
+    "error",
+    "empty",
+    "shadow",
+    "unawaited",
+    "test_drift",
+    "no_fixture",
+)
 _UNFINISHED = ("pending", "thread", "edited", "fixture_edited", "missing_file", "bad_input")
 # The installation path can be a directory or a zipapp. No project data
 # enters the program text. -I excludes the working directory on startup.
 _WORKER = """
-import os, sys
+import json, os, sys
 sys.path.insert(0, sys.argv[1])
 from contextpins.evidence import _run_one
-os.write(int(sys.argv[3]), _run_one(sys.argv[2], sys.argv[5:], sys.argv[4]).encode('ascii'))
+outcome = _run_one(sys.argv[2], sys.argv[6:], sys.argv[4], json.loads(sys.argv[5]))
+os.write(int(sys.argv[3]), outcome.encode('ascii'))
 """
 _RESULTS = {
     "open": ("open", "No test recorded."),
     "pending": ("error", "No final result. The run may be in progress or interrupted."),
     "pass": ("pass", "One named test passed."),
+    "no_fixture": (
+        "open",
+        "The test passed. Python did not report a read-open request for every pinned input. Check the actual files.",
+    ),
     "fail": ("fail", "The named test failed."),
     "skipped": ("skipped", "The test was skipped or marked as an expected failure."),
     "error": ("error", "The test or its runner raised an error."),
@@ -59,13 +74,17 @@ _RESULTS = {
     "edited": ("stale", "The pinned test file changed before the run."),
     "fixture_edited": ("stale", "A pinned input file changed before the run."),
     "test_drift": ("stale", "The test file changed or is unavailable."),
-    "watch_drift": ("stale", "A watched file changed or is unavailable."),
+    "watch_drift": ("stale", "A watched file or pinned input changed or is unavailable."),
 }
 
 
-def _report(result, test=None, watches=None, at=None):
+def _report(result, test=None, watches=None, at=None, changed=None):
     state, detail = _RESULTS[result]
-    return dict(state=state, detail=detail, test=test, watches=watches or [], at=at)
+    report = dict(state=state, detail=detail, test=test, watches=watches or [], at=at)
+    if changed:
+        report["changed_or_missing"] = changed
+        report["detail"] = "Changed or unavailable  " + ", ".join(changed)
+    return report
 
 
 def _uuid(value, version=None):
@@ -200,7 +219,30 @@ def _shadowed(root, watches):
     return False
 
 
-def _run_one(name, watches=(), test_sha256=None):
+def _observe_inputs(root, fixtures):
+    """Observe only pinned paths in this disposable worker. An open request is not a read."""
+    missing = {str(root / name) for name in fixtures}
+
+    def observe(event, args):
+        if not missing or event != "open" or len(args) != 3:
+            return
+        path, mode, _flags = args
+        # Ignore file descriptors, directory-relative os.open and write-only opens.
+        if isinstance(path, (str, bytes)) and isinstance(mode, str) and mode.startswith("r"):
+            try:
+                candidate = os.path.abspath(os.fsdecode(path))
+                # Lexical normalization of link/../file may name a different file.
+                if candidate in missing and os.path.samefile(path, candidate):
+                    missing.discard(candidate)
+            except (OSError, ValueError):
+                pass
+
+    if missing:
+        sys.addaudithook(observe)
+    return missing
+
+
+def _run_one(name, watches=(), test_sha256=None, fixtures=()):
     root = Path.cwd()
     # Watched files may have taken a while to hash. Check the test again
     # inside the worker, before adding the project to the import path.
@@ -252,8 +294,12 @@ def _run_one(name, watches=(), test_sha256=None):
 
     setattr(test, method, checked)
     result = _Result()
+    # Do not let our hashes or a test module's top-level imports count as evidence.
+    missing = _observe_inputs(root, fixtures)
     with warnings.catch_warnings(record=True) as seen:
         unittest.TestSuite([test]).run(result)
+    missed = bool(missing)
+    missing.clear()
     if result.errors:
         return "error"
     if result.failures or result.unexpectedSuccesses:
@@ -269,10 +315,12 @@ def _run_one(name, watches=(), test_sha256=None):
         issubclass(w.category, RuntimeWarning) and "was never awaited" in str(w.message) for w in seen
     ):
         return "unawaited"
-    return "shadow" if _shadowed(root, watches) else "pass"
+    if _shadowed(root, set(watches).difference(fixtures)):
+        return "shadow"
+    return "no_fixture" if missed else "pass"
 
 
-def _run(root, test, watches=(), test_sha256=None):
+def _run(root, test, watches=(), test_sha256=None, fixtures=()):
     install = str(Path(__file__).parents[1].resolve())
     with tempfile.TemporaryFile() as channel:
         try:
@@ -287,6 +335,7 @@ def _run(root, test, watches=(), test_sha256=None):
                     test,
                     str(channel.fileno()),
                     test_sha256 or "",
+                    json.dumps(sorted(fixtures)),
                     *watches,
                 ],
                 cwd=root,
@@ -355,6 +404,13 @@ def _validate_receipt(data, uid):
         _uuid(data["thread"])
     module = _module(data["test"])
     if not names or names != _names(names):
+        raise ValueError(error)
+    if "fixture_checks" in data:
+        fields.add("fixture_checks")
+        fixed = data["fixture_checks"]
+        if not fixed or fixed != _names(fixed) or not set(fixed) < set(names):
+            raise ValueError(error)
+    elif result in ("no_fixture", "fixture_edited"):
         raise ValueError(error)
     if result == "pending":
         fields.add("run")
@@ -434,15 +490,19 @@ def remove_receipt(root: Path, note_id: str) -> None:
             path.unlink()
 
 
-def _drift(root, module, watches, hashes):
+def _drift(root, module, watches, hashes, changed=None):
+    result = None
     for name in [module, *watches]:
         try:
             if _digest(root, name) == hashes[name]:
                 continue
         except (OSError, ValueError):
             pass
-        return "test_drift" if name == module else "watch_drift"
-    return None
+        result = result or ("test_drift" if name == module else "watch_drift")
+        if changed is None:
+            break
+        changed.append(name)
+    return result
 
 
 def record(
@@ -481,10 +541,13 @@ def record(
     if not set(names).difference(fixtures):
         raise ValueError("Watch the implementation separately from the input.")
     data = dict(contextpins_v1=note_id, thread=thread, at=at, test=test, watches=names)
+    if fixtures:
+        data["fixture_checks"] = sorted(fixtures)
     pending = dict(data, result="pending", run=str(uuid4()))
     with _receipt(root, note_id, create=True) as (path, _):
         _write(path, pending)
     problem = None
+    changed = []
     try:
         if expected_thread is not None and thread != expected_thread:
             result = "thread"
@@ -500,8 +563,8 @@ def record(
                     module: pin["test_sha256"],
                     **{n: fixtures.get(n) or _digest(root, n) for n in names},
                 }
-                result = _run(root, test, names, hashes[module])
-                result = _drift(root, module, names, hashes) or result
+                result = _run(root, test, names, hashes[module], fixtures)
+                result = _drift(root, module, names, hashes, changed) or result
                 data["hashes"] = hashes
     except FileNotFoundError:
         result = "missing_file"
@@ -513,7 +576,7 @@ def record(
         _write(path, dict(data, result=result))
     if problem is not None:
         raise problem
-    return _report(result, test, names, at)
+    return _report(result, test, names, at, changed)
 
 
 def inspect_receipt(
@@ -540,6 +603,7 @@ def _inspect_snapshot(root, data, pin, thread, not_before):
     test, names, at = data["test"], data["watches"], data["at"]
     module = _module(test)
     result = data["result"]
+    changed = []
     fixtures = pin.get("fixtures", {})
     pinned = sorted(set(pin["watches"]).union(fixtures))
     if thread is not None and thread != data["thread"]:
@@ -557,7 +621,9 @@ def _inspect_snapshot(root, data, pin, thread, not_before):
         elif any(hashes[n] != digest for n, digest in fixtures.items()):
             result = "fixture_edited"
         else:
-            result = _drift(root, module, names, hashes) or result
+            result = _drift(root, module, names, hashes, changed) or result
             if result == "pass":
                 _separate_files(root, set(names).difference(fixtures), fixtures)
-    return _report(result, test, names, at)
+                if fixtures and data.get("fixture_checks") != sorted(fixtures):
+                    result = "no_fixture"
+    return _report(result, test, names, at, changed)
