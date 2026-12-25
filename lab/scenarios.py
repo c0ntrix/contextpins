@@ -88,8 +88,7 @@ class Case:
                 run = subprocess.run(
                     [sys.executable, "-B", name + ".py"],
                     cwd=root,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
+                    capture_output=True,
                     timeout=5,
                     env={"PATH": "/usr/bin:/bin", "HOME": tmp},
                 )

@@ -28,6 +28,7 @@ def provision(root, url):
     )
     (root / "codex/config.toml").write_text(
         f"""
+cli_auth_credentials_store="file"
 model="gpt-5.4"
 model_provider="fixture"
 check_for_update_on_startup=false
