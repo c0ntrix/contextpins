@@ -1,0 +1,156 @@
+{
+  "trials": 12,
+  "failures": 0,
+  "traces": [
+    {
+      "after": {
+        "copies": 0,
+        "tagged": 0,
+        "turns": 2,
+        "users": 2
+      },
+      "codex": "0.180.0",
+      "error": 0,
+      "events": {
+        "copies": 0,
+        "tagged": 0,
+        "users": 1
+      },
+      "explicit": 1,
+      "method": "inject",
+      "other": 0,
+      "problems": [],
+      "quiet": 1,
+      "requests": [
+        0,
+        1
+      ],
+      "resumed": {
+        "copies": 0,
+        "tagged": 0,
+        "turns": 1,
+        "users": 1
+      },
+      "saved": {
+        "copies": 0,
+        "tagged": 0,
+        "turns": 1,
+        "users": 1
+      },
+      "state": "active",
+      "trials": 3
+    },
+    {
+      "after": {
+        "copies": 0,
+        "tagged": 0,
+        "turns": 2,
+        "users": 2
+      },
+      "codex": "0.180.0",
+      "error": 0,
+      "events": {
+        "copies": 0,
+        "tagged": 0,
+        "users": 1
+      },
+      "explicit": 1,
+      "method": "inject",
+      "other": 0,
+      "problems": [],
+      "quiet": 1,
+      "requests": [
+        0
+      ],
+      "resumed": {
+        "copies": 0,
+        "tagged": 0,
+        "turns": 1,
+        "users": 1
+      },
+      "saved": {
+        "copies": 0,
+        "tagged": 0,
+        "turns": 1,
+        "users": 1
+      },
+      "state": "idle",
+      "trials": 3
+    },
+    {
+      "after": {
+        "copies": 1,
+        "tagged": 1,
+        "turns": 2,
+        "users": 3
+      },
+      "codex": "0.180.0",
+      "error": 0,
+      "events": {
+        "copies": 1,
+        "tagged": 1,
+        "users": 2
+      },
+      "explicit": 1,
+      "method": "steer",
+      "other": 0,
+      "problems": [],
+      "quiet": 1,
+      "requests": [
+        0,
+        1
+      ],
+      "resumed": {
+        "copies": 1,
+        "tagged": 1,
+        "turns": 1,
+        "users": 2
+      },
+      "saved": {
+        "copies": 1,
+        "tagged": 1,
+        "turns": 1,
+        "users": 2
+      },
+      "state": "active",
+      "trials": 3
+    },
+    {
+      "after": {
+        "copies": 0,
+        "tagged": 0,
+        "turns": 2,
+        "users": 2
+      },
+      "codex": "0.180.0",
+      "error": -32600,
+      "events": {
+        "copies": 0,
+        "tagged": 0,
+        "users": 1
+      },
+      "explicit": 0,
+      "method": "steer",
+      "other": 0,
+      "problems": [],
+      "quiet": 1,
+      "requests": [
+        0
+      ],
+      "resumed": {
+        "copies": 0,
+        "tagged": 0,
+        "turns": 1,
+        "users": 1
+      },
+      "saved": {
+        "copies": 0,
+        "tagged": 0,
+        "turns": 1,
+        "users": 1
+      },
+      "state": "idle",
+      "trials": 3
+    }
+  ]
+}
