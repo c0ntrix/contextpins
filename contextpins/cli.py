@@ -357,6 +357,7 @@ def run(args, entry):
         print("Project  " + display_name(root))
         if manual:
             print("Manual paste only. You choose the thread. Check that the turn is still active.")
+            print("Each paste command creates a new note. Keep the ID and submit the text only once.")
         else:
             print(target_label(target))
             print("Context only. Use Codex Stop for urgent interruption.")
@@ -416,7 +417,9 @@ def run(args, entry):
         retained = book.discard(row, purge=cmd == "forget")
         print("Local note removed. Existing Codex messages are unchanged.")
         if cmd == "forget":
-            print("This clears duplicate protection. A later test could create a new receipt.")
+            if row["binding"]:
+                print("This clears duplicate protection for this note.")
+            print("A later test could create a new receipt.")
         if retained:
             print(
                 "Could not remove a receipt safely. Inspect .contextpins and local rechecks manually.",

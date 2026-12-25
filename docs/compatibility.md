@@ -5,6 +5,7 @@ Measured on macOS 27.3 arm64. The unit suite passed on Python 3.9.6 and 3.12.16.
 | Component | Observed | Boundary |
 | --- | --- | --- |
 | Codex CLI 0.178.0 and 0.180.0 | Dedicated local Unix app server, normal terminal UI over `--remote`, second terminal note, draft, duplicate, stale target, concurrent sessions. All 18 installed-CLI cases per version passed. | App server and CLI flags can change. Tested releases only. No shell profiles modified. |
+| Manual paste in an existing CLI | [18 terminal trials](../lab/independent/PASTE_PTY.md). All six single submissions reached the next request as one exact, four-line user message. | A second submission sent a second copy. Enter after completion started a new turn. Manual mode cannot verify delivery. |
 | Existing Codex app server | A second client selected a local root turn by exact directory, thread and turn ID. Tested with private sockets on the two versions above, including a real nested runtime agent. | Only an accessible owner-controlled compatible socket. The [default socket was tested](existing.md) on an isolated local server, with no user daemon. No implicit attachment to Desktop or private CLI. |
 | Codex interactive session | Enter steered and Tab queued with the tested normal settings. A late submission could create a new turn. | Follow-up settings, client versions and Persistent mode can change the mapping. Check the visible action. |
 | Project skill | 48 real terminal checks with [the actual skill](../lab/independent/SKILL_PTY.md) on both releases. Initial invocation and a queued new turn included the body. | Mid-turn mention alone did not expand the skill. An agent may still open it on its own. |
@@ -16,7 +17,7 @@ Measured on macOS 27.3 arm64. The unit suite passed on Python 3.9.6 and 3.12.16.
 
 The demo uses a temporary HOME, CODEX_HOME, interpreter directory and Unix socket. It exposes the invoking Python as `python3` and only passes a selected Node executable to a launcher whose shebang requests it. We ran the demo via the official npm launcher 0.180.0 with Node 24.24.0 on both Python versions. Custom wrappers that require your home, version managers or a broader PATH may fail. A restricted environment may also block a local child process or socket. The [archive replay](../lab/story/README.md) needs Python only.
 
-The separate research probes `tui_probe.py`, `skill_pty.py`, `return_pty.py` and `product_pty.py` expect a tested native Codex executable on PATH. They restrict the child PATH to macOS system directories. A launcher that needs a separately installed Node may fail there. The product probe also uses the system `python3`.
+The separate research probes `tui_probe.py`, `paste_pty.py`, `skill_pty.py`, `return_pty.py` and `product_pty.py` expect a tested native Codex executable on PATH. They restrict the child PATH to macOS system directories. A launcher that needs a separately installed Node may fail there. The product probe also uses the system `python3`.
 
 Use [the CLI guide](usage.md) for private local sessions. Review [the trial data](experiments.md), [terminal probe](../lab/independent/TUI_PROBE.md), [two-terminal probe](../lab/independent/PRODUCT_PTY.md) and [compaction limits](compaction.md).
 

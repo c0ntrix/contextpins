@@ -91,7 +91,7 @@ CP="$PWD/run"
 cd "/path/to/your/project" && "$CP" paste --fixture archive-2019.csv
 ```
 
-Enter the requirement. Review the generated message and paste it once into the intended active Steer. Check `"$CP" status` in the same project when you return. Manual delivery remains unconfirmed.
+Type the requirement and keep the note ID shown above the message. Review the four lines and paste them once into the intended active Steer. When you return, run `"$CP" status ID` in the same project, replacing ID with that short ID. [Manual paste](lab/independent/PASTE_PTY.md) cannot confirm delivery or prevent duplicate submissions.
 
 **One exact turn.** Install a single executable from the unzipped folder and follow the [two-terminal guide](docs/usage.md#one-project-two-terminals).
 
@@ -115,7 +115,7 @@ A recheck saves a **separate local result**. It sends nothing to Codex. See [the
 ## Remove it
 
 - Delete the installed `SKILL.md` and `agents/openai.yaml` in `.agents/skills/contextpins/`, then their empty folders.
-- For the helper, run `contextpins forget ID --yes` for each note you want removed, or `"$CP" forget ID --yes` if you used the checkout. This clears duplicate protection. It cannot recall a message.
+- For the helper, run `contextpins forget ID --yes` for each note you want removed, or `"$CP" forget ID --yes` if you used the checkout. For a bound note this also clears duplicate protection. Removing a local note cannot recall a message.
 - Close dedicated sessions and delete the installed executable. [Storage and cleanup](docs/usage.md#storage-and-cleanup) covers remaining directories and custom paths.
 
 [Comparison and raw results](docs/experiments.md) · [Compatibility](docs/compatibility.md) · [Test suite](tests) · [MIT](LICENSE) © 2026 c0ntrix · [Third-party code](vendor/README.md)

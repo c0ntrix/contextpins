@@ -191,6 +191,18 @@ class Commands(unittest.TestCase):
             else:
                 self.assertFalse((self.root / ".agents").exists())
 
+    def test_duplicate_protection_is_limited_to_bound_notes(self):
+        for _ in range(2):
+            text = self.invoke("paste", "Keep CSV.")
+            self.assertIn("Each paste command creates a new note.", text)
+        first, second = json.loads(self.invoke("status", "--json"))
+        self.assertNotEqual(first["id"], second["id"])
+        self.assertNotIn("duplicate protection", self.invoke("forget", first["id"], "--yes"))
+        self.assertEqual(json.loads(self.invoke("status", "--json")), [second])
+        with Book(self.state) as book:
+            bound, _ = book.create(self.root, self.target, "Keep CSV.", self.pin)
+        self.assertIn("duplicate protection", self.invoke("forget", bound["id"], "--yes"))
+
     def test_manual_pin_fresh_change_forget(self):
         test = self.root / "example.py"
         test.write_text(
