@@ -37,7 +37,7 @@ def show(item):
         print(f"  Thread …{item['thread'][-8:]}   Turn …{item['turn'][-8:]}   {stamp(item['created'])}")
     print("  " + STATES[item["delivery"]])
     if item["delivery"] == "draft":
-        print(f"  alsokeep send {note_id}   ·   alsokeep withdraw {note_id}")
+        print(f"  contextpins send {note_id}   ·   contextpins withdraw {note_id}")
     if item["delivery"] in ("closed", "rejected", "draft"):
         return
     print(f"  {check['state'].upper()}   {clean(check['detail'])}")
@@ -60,7 +60,7 @@ def show(item):
 
 def _parser():
     parser = argparse.ArgumentParser(
-        prog="alsokeep", description="Add one requirement. Check it when you get back."
+        prog="contextpins", description="Add one requirement. Check it when you get back."
     )
     parser.add_argument("--version", action="version", version=VERSION)
     commands = parser.add_subparsers(dest="command")
@@ -120,7 +120,7 @@ def _choose(targets, key):
     if not targets:
         raise ValueError(
             "No eligible running task here. For an existing private client, use native Steer "
-            "or alsokeep paste. For a new session, use alsokeep codex."
+            "or contextpins paste. For a new session, use contextpins codex."
         )
     if key is not None:
         found = [t for t in targets if t.key == key]
@@ -128,7 +128,7 @@ def _choose(targets, key):
             raise ValueError("This target has changed or ended. Nothing sent.")
         return found[0]
     if not sys.stdin.isatty():
-        raise ValueError("Non-interactive sends require --target from alsokeep targets.")
+        raise ValueError("Non-interactive sends require --target from contextpins targets.")
     if len(targets) == 1:
         return targets[0]
     for i, t in enumerate(targets, 1):
@@ -176,7 +176,7 @@ def run(args, entry):
             expected_sha256=args.test_sha256,
         )
         print("Test run ", result["state"].upper(), clean(args.test), result["detail"])
-        print("Use alsokeep status to check the note and watched files.")
+        print("Use contextpins status to check the note and watched files.")
         return 0 if result["state"] == "pass" else 1
     if cmd in ("targets", "note"):
         skipped = []
@@ -187,7 +187,7 @@ def run(args, entry):
                 file=sys.stderr,
             )
             if cmd == "note" and args.target is None:
-                raise ValueError("Check alsokeep targets and specify --target before sending.")
+                raise ValueError("Check contextpins targets and specify --target before sending.")
         if cmd == "targets":
             if args.json:
                 print(
@@ -217,7 +217,7 @@ def run(args, entry):
                 "For an inline message use --target, or run note and type after selection."
             )
         pin = evidence.make_pin(root, args.test, args.watch)
-        text = args.message if args.message is not None else input("Also keep › ")
+        text = args.message if args.message is not None else input("Context › ")
         with Book() as book:
             row, new = book.create(root, target, text, pin)
             if manual:
@@ -261,7 +261,7 @@ def run(args, entry):
         if cmd == "forget":
             print("This clears duplicate protection. A later test could create a new receipt.")
         if retained:
-            print("Could not safely remove the receipt. Inspect .alsokeep manually.", file=sys.stderr)
+            print("Could not safely remove the receipt. Inspect .contextpins manually.", file=sys.stderr)
             return 2
         return 0
 
@@ -275,11 +275,11 @@ def main():
     try:
         return run(args, Path(sys.argv[0]).resolve())
     except (KeyboardInterrupt, EOFError):
-        print("\nCancelled. Check alsokeep status before any further action.", file=sys.stderr)
+        print("\nCancelled. Check contextpins status before any further action.", file=sys.stderr)
         return 130
     except FileExistsError as exc:
         print("Already exists. Left untouched  " + clean(exc.filename), file=sys.stderr)
         return 2
     except (Unavailable, ValueError, OSError, sqlite3.Error, TimeoutError, RuntimeError) as exc:
-        print("AlsoKeep  " + clean(exc), file=sys.stderr)
+        print("ContextPins  " + clean(exc), file=sys.stderr)
         return 2

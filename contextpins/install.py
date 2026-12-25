@@ -11,13 +11,13 @@ SKILL = ("SKILL.md", "agents/openai.yaml")
 
 
 def files(source):
-    for path in sorted((source / "alsokeep").glob("*.py")):
+    for path in sorted((source / "contextpins").glob("*.py")):
         yield str(path.relative_to(source)), path.read_bytes()
     for name in ("__init__", "fixture", "scenarios", "runtime", "shared"):
         path = f"lab/{name}.py"
         yield path, (source / path).read_bytes()
     for name in SKILL:
-        yield "skill/" + name, (source / "skills/alsokeep" / name).read_bytes()
+        yield "skill/" + name, (source / "skills/contextpins" / name).read_bytes()
     wheel = (source / "vendor" / WHEEL).read_bytes()
     if hashlib.sha256(wheel).hexdigest() != EXPECTED:
         raise ValueError("Unexpected wheel digest. Use a clean source release.")
@@ -25,12 +25,12 @@ def files(source):
         for name in sorted(archive.namelist()):
             if (name.startswith("websockets/") and name.endswith(".py")) or "LICENSE" in name:
                 yield name, archive.read(name)
-    yield "__main__.py", b"from alsokeep.cli import main\nraise SystemExit(main())\n"
+    yield "__main__.py", b"from contextpins.cli import main\nraise SystemExit(main())\n"
 
 
 def install(directory, entry):
     directory.mkdir(exist_ok=True, parents=True)
-    target = directory / "alsokeep"
+    target = directory / "contextpins"
     tmp = io.BytesIO()
     if zipfile.is_zipfile(entry):
         tmp.write(entry.read_bytes())
@@ -54,7 +54,7 @@ def install_skill(root, entry):
         if folder.is_symlink():
             raise ValueError("Refusing to install through a symlink.")
         folder.mkdir(exist_ok=True)
-    target = folder / "alsokeep"
+    target = folder / "contextpins"
     target.mkdir()
     (target / "agents").mkdir()
     for name in SKILL:
@@ -62,7 +62,7 @@ def install_skill(root, entry):
             with zipfile.ZipFile(entry) as archive:
                 data = archive.read("skill/" + name)
         else:
-            data = (entry.parent / "skills/alsokeep" / name).read_bytes()
+            data = (entry.parent / "skills/contextpins" / name).read_bytes()
         with (target / name).open("xb") as out:
             out.write(data)
     return target

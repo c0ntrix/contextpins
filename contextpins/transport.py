@@ -140,7 +140,7 @@ class Client:
             if endpoint(self.path) != (real, self.instance):
                 raise Unavailable("The endpoint changed.")
             info = self.read(
-                "initialize", clientInfo={"name": "alsokeep", "version": VERSION}, capabilities={}
+                "initialize", clientInfo={"name": "contextpins", "version": VERSION}, capabilities={}
             )
             if info.get("platformFamily") != "unix":
                 raise Unavailable("This beta needs a local Unix Codex app server.")

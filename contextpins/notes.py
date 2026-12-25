@@ -28,7 +28,7 @@ STATES = {
 
 def home():
     return (
-        Path(os.environ.get("ALSOKEEP_HOME") or Path.home() / ".local/state/alsokeep")
+        Path(os.environ.get("CONTEXTPINS_HOME") or Path.home() / ".local/state/contextpins")
         .expanduser()
         .absolute()
     )

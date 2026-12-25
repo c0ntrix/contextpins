@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the installed AlsoKeep in independent PTYs using only the local tui_probe fixture.
+"""Exercise the installed ContextPins in independent PTYs using only the local tui_probe fixture.
 
 Requires Codex CLI 0.178.0, Python 3.9+, POSIX ptys, pgrep and ps. All sessions,
 prompts and response streams are synthetic. Prints redacted JSON counts and timings.
@@ -43,7 +43,7 @@ PROMPT = b"AKTEST$ "
 
 class Terminal:
     def __init__(self, argv, cwd, env):
-        self.socket_dir = (env["ALSOKEEP_HOME"] + "/sessions/").encode()
+        self.socket_dir = (env["CONTEXTPINS_HOME"] + "/sessions/").encode()
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             try:
@@ -163,23 +163,23 @@ class Product(fixture.Trial):
         (binaries / "codex").symlink_to(codex)
         installed = root / "installed"
         self.env.update(
-            ALSOKEEP_HOME=str(state),
+            CONTEXTPINS_HOME=str(state),
             PATH=os.pathsep.join((str(installed), str(binaries), self.env["PATH"])),
             PS1=PROMPT.decode(),
             PS2="AKMORE> ",
         )
-        self.binary = str(installed / "alsokeep")
+        self.binary = str(installed / "contextpins")
         self.jobs = [self]
         if case == "two":
             # Use two real app servers. Only the working directory, installed
-            # binary and AlsoKeep state are shared. Each owns a distinct rollout.
+            # binary and ContextPins state are shared. Each owns a distinct rollout.
             other = root / "other"
             other.mkdir()
             control = fixture.Trial(other, "control", run, codex)
             config = other / "cfg/config.toml"
             config.write_text(config.read_text().replace(str(control.work), str(self.work)))
             control.work = self.work
-            control.env.update(ALSOKEEP_HOME=str(state), PATH=self.env["PATH"])
+            control.env.update(CONTEXTPINS_HOME=str(state), PATH=self.env["PATH"])
             self.jobs.append(control)
         self.terminals = []
         self.stage = "version"
@@ -206,7 +206,7 @@ class Product(fixture.Trial):
         return self.note.plain()
 
     def status(self):
-        output = self.shell("alsokeep status --json")
+        output = self.shell("contextpins status --json")
         return json.loads(next(line for line in output.splitlines() if line.startswith("[")))
 
     def check(self, ok, label):
@@ -245,9 +245,9 @@ class Product(fixture.Trial):
         (turn,) = [e["turn_id"] for e in events if e["type"] == "task_started"]
         draft = self.case in ("draft", "late-draft")
         late = self.case in ("late", "late-draft")
-        cue = "Also keep › ".encode()
+        cue = "Context › ".encode()
         if self.case == "two":
-            options = self.shell("alsokeep note", b"Choose the matching thread number")
+            options = self.shell("contextpins note", b"Choose the matching thread number")
             targets = re.findall(r"^\[(\d+)\] .*?\n  Thread (\S+)\n  Turn   (\S+)", options, re.M)
             self.check(len(targets) == 2, "target count")
             (chosen,) = [index for index, thread, tid in targets if (thread, tid) == (sid, turn)]
@@ -256,7 +256,7 @@ class Product(fixture.Trial):
             self.wait(5, lambda: cue in self.note.output, "chosen target")
             text = self.note.plain()
         else:
-            text = self.shell("alsokeep note" + (" --draft" if draft else ""), cue)
+            text = self.shell("contextpins note" + (" --draft" if draft else ""), cue)
         self.check(sid in text and turn in text, "displayed target")
         self.pastes.append(self.ms())
         self.note.send(fixture.NOTE.encode())
@@ -275,10 +275,10 @@ class Product(fixture.Trial):
                 self.end_turn()
                 self.wait(0.15)
             self.keys.append(self.ms())
-            self.shell("alsokeep send " + row["id"][:8])
+            self.shell("contextpins send " + row["id"][:8])
             (row,) = self.status()
         if self.case == "duplicate":
-            self.shell("alsokeep note", "Also keep › ".encode())
+            self.shell("contextpins note", "Context › ".encode())
             self.keys.append(self.ms())
             self.note.send(fixture.NOTE.encode() + b"\n")
             self.wait(5, lambda: PROMPT in self.note.output, "duplicate response")
@@ -342,7 +342,7 @@ class Product(fixture.Trial):
                 raise RuntimeError("unexpected CLI version")
             self.stage = "install"
             subprocess.run(
-                [sys.executable, "-IB", str(PROJECT / "ak"), "install", str(Path(self.binary).parent)],
+                [sys.executable, "-IB", str(PROJECT / "run"), "install", str(Path(self.binary).parent)],
                 env=self.env,
                 cwd=self.work,
                 capture_output=True,

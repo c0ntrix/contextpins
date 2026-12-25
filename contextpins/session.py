@@ -77,7 +77,7 @@ def start(root):
         endpoint(sock)
         with Client(sock):
             pass
-        print("Open a second terminal here and run alsokeep note while Codex works.", flush=True)
+        print("Open a second terminal here and run contextpins note while Codex works.", flush=True)
         ui = subprocess.Popen([codex, "--remote", address, "-C", str(root)], cwd=root)
         while True:
             try:

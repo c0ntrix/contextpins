@@ -15,12 +15,12 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from alsokeep import cli, evidence, session
-from alsokeep.notes import Book, deliver, normalize, report
-from alsokeep.transport import Client, Target, Unavailable, _identity
+from contextpins import cli, evidence, session
+from contextpins.notes import Book, deliver, normalize, report
+from contextpins.transport import Client, Target, Unavailable, _identity
 from tests.test_notes import Fake
 
-ENTRY = Path(__file__).resolve().parents[1] / "ak"
+ENTRY = Path(__file__).resolve().parents[1] / "run"
 
 
 class Commands(unittest.TestCase):
@@ -34,7 +34,7 @@ class Commands(unittest.TestCase):
         self.home = self.temp / "home"
         self.home.mkdir()
         self.env = dict(
-            PATH="/usr/bin:/bin", HOME=str(self.home), ALSOKEEP_HOME=str(self.state), LANG="en_US.UTF-8"
+            PATH="/usr/bin:/bin", HOME=str(self.home), CONTEXTPINS_HOME=str(self.state), LANG="en_US.UTF-8"
         )
         self.target = Target(
             str(self.root), _identity(self.root), "socket", "server", str(uuid4()), str(uuid4()), 123
@@ -67,14 +67,14 @@ class Commands(unittest.TestCase):
     def test_repeatable_install_does_not_overwrite(self):
         one, two = self.temp / "my tools", self.temp / "elsewhere"
         self.invoke("install", str(one))
-        binary = one / "alsokeep"
+        binary = one / "contextpins"
         self.assertTrue(binary.stat().st_mode & stat.S_IXUSR)
         self.invoke("install", str(two), entry=binary)
         self.assertEqual(binary.read_bytes(), (two / binary.name).read_bytes())
         self.assertIn("Left untouched", self.invoke("install", str(two), exit=2))
         self.invoke("install-skill", entry=binary)
-        skill = self.root / ".agents/skills/alsokeep/SKILL.md"
-        self.assertEqual(skill.read_bytes(), (ENTRY.parent / "skills/alsokeep/SKILL.md").read_bytes())
+        skill = self.root / ".agents/skills/contextpins/SKILL.md"
+        self.assertEqual(skill.read_bytes(), (ENTRY.parent / "skills/contextpins/SKILL.md").read_bytes())
         skill.write_text("custom")
         self.invoke("install-skill", exit=2)
         self.assertEqual(skill.read_text(), "custom")
@@ -109,13 +109,13 @@ class Commands(unittest.TestCase):
         self.invoke("record", uid, tid, "--watch", src.name, exit=1)
         self.assertIn("FAIL ", self.invoke("status"))
         self.invoke("forget", uid[:8], "--yes")
-        self.assertFalse(list((self.root / ".alsokeep").glob("*.json")))
+        self.assertFalse(list((self.root / ".contextpins").glob("*.json")))
         self.assertEqual(json.loads(self.invoke("status", "--json")), [])
 
     def test_invalid_receipt_can_remove_local_text(self):
         self.invoke("paste", "keep this")
         (item,) = json.loads(self.invoke("status", "--json"))
-        path = self.root / ".alsokeep"
+        path = self.root / ".contextpins"
         path.mkdir()
         foreign = path / (item["id"] + ".json")
         foreign.write_text("foreign")

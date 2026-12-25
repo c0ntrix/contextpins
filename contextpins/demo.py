@@ -37,7 +37,7 @@ def demo(entry, name, auto, mode):
             "This demo requires a local Codex CLI. See the README for the standalone skill."
         )
     goal = "Add JSON Lines support" if name == "import" else "List files and byte sizes recursively"
-    print("AlsoKeep    /    Local demo")
+    print("ContextPins    /    Local demo")
     print("Real Codex runtime, scripted model. Temporary files, no account.")
     print(f"\nOriginal goal   {goal}\nLate context    {case.note}")
     if not auto:
@@ -48,7 +48,7 @@ def demo(entry, name, auto, mode):
             print("Demo cancelled.")
             return 0
         mode = {"i": "ignore", "l": "late"}.get(choice, mode)
-    with tempfile.TemporaryDirectory(prefix="ak-") as directory:
+    with tempfile.TemporaryDirectory(prefix="pins-") as directory:
         root = Path(directory).resolve()
         work = root / "work"
         script = Script(case, work, fault=mode)
@@ -107,7 +107,7 @@ def demo(entry, name, auto, mode):
         # Close both the server and the local database before checking evidence.
         with Book(root / "state") as reopened:
             stored = reopened.items(work, row["id"])[0]
-            print("\n3   Back at your desk   /   alsokeep status")
+            print("\n3   Back at your desk   /   contextpins status")
             summary = report(stored)
             show(summary)
             original, extra = case.holdouts((work / "subject.py").read_bytes())

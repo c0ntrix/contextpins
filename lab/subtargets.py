@@ -10,7 +10,7 @@ import threading
 from dataclasses import replace
 from pathlib import Path
 
-from alsokeep.transport import Client
+from contextpins.transport import Client
 from lab.fixture import Fixture, Handler
 from lab.runtime import wait_until
 from lab.shared import shared, single_target
@@ -193,7 +193,7 @@ def trial(binary, entry):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--codex", default=shutil.which("codex"))
-    parser.add_argument("--entry", type=Path, default=Path(__file__).resolve().parents[1] / "ak")
+    parser.add_argument("--entry", type=Path, default=Path(__file__).resolve().parents[1] / "run")
     args = parser.parse_args()
     if not args.codex:
         parser.error("Provide --codex or install a local Codex CLI.")

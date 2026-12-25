@@ -16,10 +16,10 @@ import time
 from collections import Counter
 from pathlib import Path
 
-import alsokeep
-from alsokeep.evidence import make_pin
-from alsokeep.notes import Book, compose, deliver, report
-from alsokeep.transport import Client, Refused
+import contextpins
+from contextpins.evidence import make_pin
+from contextpins.notes import Book, compose, deliver, report
+from contextpins.transport import Client, Refused
 from lab.fixture import Fixture, Handler, count_note
 from lab.runtime import message
 from lab.scenarios import TREE
@@ -42,7 +42,7 @@ EXPECTED = {
     "sse-quota": ("accepted", "failed", [0], 1),
     "manual": ("rejected", "completed", [0], 0),
 }
-ENTRY = Path(alsokeep.__file__).resolve().parents[1] / "ak"
+ENTRY = Path(contextpins.__file__).resolve().parents[1] / "run"
 SETTLE = 0.15
 
 
@@ -350,7 +350,7 @@ def main():
             scenario = Scenario(kind)
             fixture = Fixture(scenario)
             fixture.RequestHandlerClass = BoundaryHandler
-            with tempfile.TemporaryDirectory(prefix="ak-") as tmp, fixture as server:
+            with tempfile.TemporaryDirectory(prefix="pins-") as tmp, fixture as server:
                 row = observe(Path(tmp).resolve(), args.codex, server)
                 row["problems"] = check(row)
         except Exception as exc:

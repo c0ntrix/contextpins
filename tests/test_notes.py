@@ -8,9 +8,9 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from alsokeep.evidence import make_pin
-from alsokeep.notes import Book, compose, deliver, normalize, report
-from alsokeep.transport import Client, Refused, Target, Unavailable, _identity, _root_thread
+from contextpins.evidence import make_pin
+from contextpins.notes import Book, compose, deliver, normalize, report
+from contextpins.transport import Client, Refused, Target, Unavailable, _identity, _root_thread
 
 
 class Fake:
@@ -57,7 +57,7 @@ class Delivery(unittest.TestCase):
         )
         self.pin = make_pin(self.root, None, [])
         self.foo = self.draft("Compatibility")
-        self.entry = "/tmp/local app/ak"
+        self.entry = "/tmp/local app/run"
 
     def draft(self, text):
         return self.book.create(self.root, self.target, text, self.pin)[0]

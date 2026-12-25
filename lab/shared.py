@@ -7,7 +7,7 @@ import subprocess
 import threading
 from contextlib import contextmanager
 
-from alsokeep.transport import Client, _websocket, endpoint
+from contextpins.transport import Client, _websocket, endpoint
 
 from .runtime import Codex, provision, wait_until
 

@@ -9,9 +9,9 @@ import tempfile
 import time
 from pathlib import Path
 
-from alsokeep.demo import prepare
-from alsokeep.evidence import make_pin
-from alsokeep.notes import Book, compose, deliver, report
+from contextpins.demo import prepare
+from contextpins.evidence import make_pin
+from contextpins.notes import Book, compose, deliver, report
 
 from .fixture import Fixture, Script
 from .peer import send_channel
@@ -19,10 +19,10 @@ from .runtime import runtime, wait_until
 from .scenarios import CASES, CONTEXT, PROOF
 from .shared import shared, single_target
 
-DEFAULT = ("none", "steer", "context", "proof", "queue", "alsokeep")
+DEFAULT = ("none", "steer", "context", "proof", "queue", "contextpins")
 FAULTS = ("double", "ignore", "drop-goal", "lucky", "inject", "ignored-note", "double-click")
 PEERS = ("pi-steer", "pi-follow")
-PRODUCT = ("alsokeep", "ignored-note", "double-click")
+PRODUCT = ("contextpins", "ignored-note", "double-click")
 
 
 def milliseconds(seconds):
@@ -34,7 +34,7 @@ def trial(
 ):
     if delay is None:
         delay = (0, 0.08, 0.22)[repeat % 3]
-    entry = entry or Path(__file__).resolve().parents[1] / "ak"
+    entry = entry or Path(__file__).resolve().parents[1] / "run"
     start = time.monotonic()
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp).resolve()
@@ -198,7 +198,7 @@ def main():
     parser.add_argument("--channel", help="Path to Task Channel's task_channel.py")
     parser.add_argument("--peer-python", help="Python 3.11+ for Task Channel")
     parser.add_argument(
-        "--entry", type=Path, help="Use this installed AlsoKeep executable to record evidence"
+        "--entry", type=Path, help="Use this installed ContextPins executable to record evidence"
     )
     parser.add_argument("--controls", action="store_true")
     parser.add_argument("--seed", type=int, default=932)

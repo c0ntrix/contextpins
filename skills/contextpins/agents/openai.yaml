@@ -1,0 +1,4 @@
+interface:
+  display_name: "ContextPins"
+  short_description: "Check late requirements alongside the original goal"
+  default_prompt: "Use $contextpins to keep track of added requirements and report what each test actually covered."

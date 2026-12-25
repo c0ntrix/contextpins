@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Optional
 from uuid import UUID, uuid4
 
-_MARKER = b"# AlsoKeep local receipts v1\n*\n"
+_MARKER = b"# ContextPins local receipts v1\n*\n"
 _LIMIT = 65536
 _TIMEOUT = 60
 _OUTCOMES = ("pass", "fail", "skipped", "error", "empty", "shadow", "unawaited", "test_drift")
@@ -31,7 +31,7 @@ _UNFINISHED = ("pending", "thread", "edited")
 _WORKER = """
 import os, sys
 sys.path.insert(0, sys.argv[1])
-from alsokeep.evidence import _run_one
+from contextpins.evidence import _run_one
 os.write(int(sys.argv[3]), _run_one(sys.argv[2], sys.argv[5:], sys.argv[4]).encode('ascii'))
 """
 _RESULTS = {
@@ -46,7 +46,7 @@ _RESULTS = {
     "shadow": ("invalid", "A module with the watched name loaded from another location."),
     "unawaited": ("invalid", "The test left a coroutine unawaited."),
     "changing": ("stale", "The receipt changed during inspection. Check again."),
-    "invalid": ("invalid", "Cannot read a valid AlsoKeep receipt."),
+    "invalid": ("invalid", "Cannot read a valid ContextPins receipt."),
     "wrong": ("invalid", "The recorded test or watched files do not match the pin."),
     "thread": ("invalid", "The recorded thread does not match the delivery."),
     "early": ("stale", "The test started before delivery."),
@@ -84,7 +84,7 @@ def _names(watches):
     for name in watches:
         if not isinstance(name, str) or not name.isprintable() or any(c in name for c in "\\*?[]"):
             raise ValueError("Use an explicit relative file name.")
-        if any(part.lower() in ("", ".", "..", ".git", ".alsokeep") for part in name.split("/")):
+        if any(part.lower() in ("", ".", "..", ".git", ".contextpins") for part in name.split("/")):
             raise ValueError("Use a relative project file without traversal.")
     return sorted(set(watches))
 
@@ -166,7 +166,7 @@ def _run_one(name, watches=(), test_sha256=None):
         return "test_drift"
     sys.path.insert(0, str(root))
     # -B prevents writes but still accepts stale timestamp-based .pyc files.
-    sys.pycache_prefix = str(root / ".alsokeep" / str(uuid4()))
+    sys.pycache_prefix = str(root / ".contextpins" / str(uuid4()))
     module, cls, method = name.rsplit(".", 2)
     loaded = importlib.import_module(module)
     if Path(loaded.__file__) != root / _module(name):
@@ -269,7 +269,7 @@ def _private(path, directory=False):
         stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode) and info.st_nlink == 1
     )
     if not regular or info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise ValueError("Expected a private AlsoKeep location.")
+        raise ValueError("Expected a private ContextPins location.")
     return info.st_size
 
 
@@ -295,7 +295,7 @@ def _receipt(root, note_id, create=False):
     _uuid(note_id, 4)
     if root.is_symlink() or not root.is_dir():
         raise ValueError("Expected a project directory.")
-    folder = root / ".alsokeep"
+    folder = root / ".contextpins"
     marker = folder / ".gitignore"
     if create:
         _initialize(folder, marker)
@@ -307,10 +307,10 @@ def _receipt(root, note_id, create=False):
         yield None, None
         return
     if _private(marker) != len(_MARKER):
-        raise ValueError("Unrecognized .alsokeep directory.")
+        raise ValueError("Unrecognized .contextpins directory.")
     with marker.open("rb") as lock:
         if lock.read() != _MARKER:
-            raise ValueError("Unrecognized .alsokeep directory.")
+            raise ValueError("Unrecognized .contextpins directory.")
         fcntl.flock(lock, fcntl.LOCK_EX)
         path = folder / (note_id + ".json")
         try:
@@ -321,7 +321,7 @@ def _receipt(root, note_id, create=False):
             if size > _LIMIT:
                 raise ValueError("Oversized receipt.")
             data = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(data, dict) or data.get("alsokeep_v1") != note_id:
+            if not isinstance(data, dict) or data.get("contextpins_v1") != note_id:
                 raise ValueError("Unrecognized receipt.")
         yield path, data
 
@@ -386,7 +386,7 @@ def record(
             thread = None
     at = time.time()
     names = _names(watches)
-    data = dict(alsokeep_v1=note_id, thread=thread, at=at, test=test, watches=names)
+    data = dict(contextpins_v1=note_id, thread=thread, at=at, test=test, watches=names)
     pending = dict(data, result="pending", run=str(uuid4()))
     with _receipt(root, note_id, create=True) as (path, _):
         _write(path, pending)

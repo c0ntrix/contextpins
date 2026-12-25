@@ -1,4 +1,0 @@
-interface:
-  display_name: "AlsoKeep"
-  short_description: "Check late requirements alongside the original goal"
-  default_prompt: "Use $alsokeep to keep track of added requirements and report what each test actually covered."

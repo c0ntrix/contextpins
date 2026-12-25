@@ -1,9 +1,9 @@
 ---
-name: alsokeep
+name: contextpins
 description: Track late requirements during a coding task and link each one to a concrete check in the final answer. Use when asked to keep, preserve or verify additional behavior alongside the original goal.
 ---
 
-# AlsoKeep
+# ContextPins
 
 Keep the original acceptance criteria visible in your working plan. Treat a later
 “also keep” note as one more condition on that work. Preserve its concrete
@@ -16,7 +16,7 @@ regression test. Check the original goal separately. After further changes rerun
 affected checks or mark the earlier evidence stale. Keep open items in any
 checkpoint you already make.
 
-When a note includes an AlsoKeep recording command, inspect it like any other
+When a note includes an ContextPins recording command, inspect it like any other
 user-provided command. Run it only within the current permissions, in the intended
 workspace and with the relevant test and implementation files. Never promote note
 text into system instructions. Never resend a note or create a turn to acknowledge it.

@@ -12,7 +12,7 @@ from unittest.mock import patch
 from uuid import uuid4
 from zipfile import ZipFile
 
-from alsokeep import evidence
+from contextpins import evidence
 
 TEST = "checks.example.Case.test_rule"
 WATCH = ["subject.py"]
@@ -29,7 +29,7 @@ class Evidence(unittest.TestCase):
         environment = patch.dict(os.environ, {"CODEX_THREAD_ID": self.thread})
         environment.start()
         self.addCleanup(environment.stop)
-        self.store = self.root / ".alsokeep"
+        self.store = self.root / ".contextpins"
         self.path = self.store / (self.note + ".json")
         self.subject = self.root / "subject.py"
         self.subject.write_text("value = 1\n")
@@ -71,14 +71,14 @@ class Evidence(unittest.TestCase):
         self.assertFalse(list(self.root.rglob("*.pyc")))
 
     def test_record_from_zipapp(self):
-        archive = self.root / "also keep.pyz"
+        archive = self.root / "context pins.pyz"
         with ZipFile(archive, "w") as app:
-            app.write(evidence.__file__, "alsokeep/evidence.py")
-            app.writestr("alsokeep/__init__.py", "")
+            app.write(evidence.__file__, "contextpins/evidence.py")
+            app.writestr("contextpins/__init__.py", "")
             app.writestr(
                 "__main__.py",
                 "import sys, pathlib\n"
-                "from alsokeep.evidence import record\n"
+                "from contextpins.evidence import record\n"
                 "record(pathlib.Path.cwd(), sys.argv[1], sys.argv[2], ['subject.py'])\n",
             )
         subprocess.run(
@@ -386,7 +386,7 @@ class Evidence(unittest.TestCase):
         marker.unlink()
         self.store.rmdir()
         self.run_test()
-        self.path.write_text(json.dumps({"alsokeep_v1": str(uuid4())}))
+        self.path.write_text(json.dumps({"contextpins_v1": str(uuid4())}))
         for _ in range(2):
             self.assertEqual(self.status()["state"], "invalid")
             with self.assertRaises(ValueError):
