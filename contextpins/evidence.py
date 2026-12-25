@@ -107,11 +107,11 @@ def _report(result, test=None, watches=None, at=None, changed=None):
 
 
 def _uuid(value, version=None):
-    if (
-        not isinstance(value, str)
-        or str(UUID(value)) != value
-        or (version and UUID(value).version != version)
-    ):
+    try:
+        parsed = UUID(value) if isinstance(value, str) else None
+    except ValueError:
+        parsed = None
+    if parsed is None or str(parsed) != value or (version and parsed.version != version):
         raise ValueError("Expected a canonical UUID.")
     return value
 
@@ -549,13 +549,15 @@ def _receipt(root, note_id, create=False, *, storage=None):
         except FileNotFoundError:
             data = None
         else:
-            if size > _LIMIT:
-                raise ValueError("Oversized receipt.")
             try:
+                if size > _LIMIT:
+                    raise ValueError("Oversized receipt.")
                 data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_keys)
                 _validate_receipt(data, note_id, local=storage is not None)
-            except RecursionError:
-                raise ValueError("Malformed receipt.") from None
+            except (ValueError, RecursionError):
+                location = ".contextpins" if storage is None else "the private rechecks directory"
+                message = f"Invalid receipt. Inspect {path.name} in {location} manually."
+                raise ValueError(message) from None
         yield path, data
 
 

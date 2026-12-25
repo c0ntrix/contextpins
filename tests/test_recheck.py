@@ -213,12 +213,33 @@ class Recheck(unittest.TestCase):
         self.assertFalse(self.local.exists())
         self.assertEqual(self.calls.read_text(), "x")
 
+    def test_damaged_recording_explains_where_to_look_without_running(self):
+        self.setup_note()
+        data = json.loads(self.first)
+        for raw in (
+            self.first[:-1],
+            b"\xff",
+            json.dumps(dict(data, thread="malformed")).encode(),
+            json.dumps(dict(data, contextpins_v1=str(uuid4()))).encode(),
+        ):
+            with self.subTest(raw=raw[:12]):
+                self.original.write_bytes(raw)
+                self.assertEqual(report(self.row, self.book.rechecks)["check"]["state"], "invalid")
+                with self.assertRaisesRegex(ValueError, r"Invalid receipt.*\.contextpins") as err:
+                    self.replay()
+                self.assertIn(self.original.name, str(err.exception))
+                self.assertEqual(self.original.read_bytes(), raw)
+                self.assertFalse(self.local.exists())
+                self.assertEqual(self.calls.read_text(), "x")
+        self.assertTrue(self.book.discard(self.row, purge=True))
+        self.assertEqual(self.original.read_bytes(), raw)
+
     def test_invalid_private_result_is_preserved(self):
         self.setup_note()
         self.assertEqual(self.replay(), 0)
         self.local.write_text("broken")
         self.assertEqual(report(self.row, self.book.rechecks)["local_check"]["state"], "invalid")
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "Invalid receipt.*rechecks"):
             self.replay()
         self.assertTrue(self.book.discard(self.row, purge=True))
         self.assertFalse(self.original.exists())

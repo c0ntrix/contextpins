@@ -232,6 +232,13 @@ class Commands(unittest.TestCase):
         self.assertTrue(foreign.exists())
         self.assertEqual(json.loads(self.invoke("status", "--json")), [])
 
+    def test_record_rejects_malformed_full_ids_before_writing(self):
+        for uid in ("z" * 36, "abcdef12-xxxx-4af1-8078-123456789abc"):
+            with self.subTest(uid=uid):
+                output = self.invoke("record", uid, "sample.Case.test_old", "--watch", "a.py", exit=2)
+                self.assertIn("Expected a canonical UUID.", output)
+                self.assertFalse((self.root / ".contextpins").exists())
+
     def test_empty_id_never_selects_latest(self):
         with Book(self.state) as book:
             for note in ("First", "Second"):
