@@ -243,6 +243,22 @@ class Evidence(unittest.TestCase):
         )
         self.assertEqual(self.run_test()["state"], "pass")
 
+    def test_patch_dict_and_bound_method_must_agree(self):
+        self.example(
+            "self.assertEqual(os.environ['SELECTED'], 'yes')",
+            "@patch.dict(os.environ, {'SELECTED': 'yes'})\n    @patch('subject.value', 3)",
+            "from unittest.mock import patch",
+        )
+        self.assertEqual(self.run_test()["state"], "pass")
+        self.example("self.fail()", before="import functools\nfrom unittest.mock import patch")
+        with self.source.open("a") as out:
+            out.write(
+                "    @patch('subject.value', 3)\n"
+                "    def test_sample(self): pass\n"
+                "Case.test_rule = functools.wraps(Case.test_rule)(Case.test_sample)\n"
+            )
+        self.assertEqual(self.run_test()["state"], "invalid")
+
     def test_uncaught_background_failure_cannot_pass(self):
         self.example(
             "job = Thread(target=self.fail); job.start(); job.join()",

@@ -319,13 +319,17 @@ def _run_one(name, watches=(), test_sha256=None, fixtures=()):
         # without awaiting it. Support only the standard patch decorator here.
         from unittest.mock import patch
 
-        if (
-            fn.__wrapped__ is not body
-            or fn.__code__.co_filename != patch.__code__.co_filename
-            or not getattr(fn, "patchings", None)
-            or inspect.iscoroutinefunction(fn) != inspect.iscoroutinefunction(body)
-        ):
-            return "rebound"
+        wrapper = fn
+        while wrapper is not body:
+            inner = wrapper.__wrapped__
+            if (
+                not inspect.isfunction(inner)
+                or wrapper.__code__.co_filename != patch.__code__.co_filename
+                or inspect.iscoroutinefunction(wrapper) != inspect.iscoroutinefunction(inner)
+                or not any(obj is inner for obj in inspect.getclosurevars(wrapper).nonlocals.values())
+            ):
+                return "rebound"
+            wrapper = inner
     if inspect.iscoroutinefunction(fn) and not issubclass(case, unittest.IsolatedAsyncioTestCase):
         return "empty"
     test = case(method)
