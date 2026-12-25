@@ -6,6 +6,7 @@ import queue
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from contextlib import contextmanager
@@ -16,11 +17,9 @@ from uuid import uuid4
 def _tool_path(root, codex):
     # Use the same Python as the demo and allow npm's env-node launcher.
     # Never prepend the caller's entire bin directory to the test shell.
-    tools = root / "interpreters"
-    if os.pathsep in str(tools):
+    if os.pathsep in str(root):
         raise ValueError("Choose a temporary directory without a colon.")
-    tools.mkdir(mode=0o700)
-    (tools / "python3").symlink_to(sys.executable)
+    node = None
     if codex:
         with open(codex, "rb") as launcher:
             first = launcher.readline(128).split()
@@ -33,13 +32,23 @@ def _tool_path(root, codex):
             node = shutil.which("node", path=os.pathsep.join(dirs))
             if not node:
                 raise RuntimeError("The npm Codex launcher requires Node.js on an absolute PATH.")
-            (tools / "node").symlink_to(node)
+    # A restart shares the trial's history, but must never reuse executables
+    # left on PATH by the first process. The trial owns and removes both dirs.
+    tools = Path(tempfile.mkdtemp(prefix="interpreters-", dir=root))
+    (tools / "python3").symlink_to(sys.executable)
+    if node:
+        (tools / "node").symlink_to(node)
     return os.pathsep.join([str(tools), "/usr/bin", "/bin", "/usr/sbin", "/sbin"])
 
 
 def provision(root, url, codex=None):
+    if root.is_symlink():
+        raise ValueError("The trial root must not be a symlink.")
     for name in ("work", "home", "codex", "tmp"):
-        (root / name).mkdir(exist_ok=True)
+        directory = root / name
+        if directory.is_symlink():
+            raise ValueError(f"The trial's {name} directory must not be a symlink.")
+        directory.mkdir(mode=0o700, exist_ok=True)
     env = dict(
         HOME=str(root / "home"),
         CODEX_HOME=str(root / "codex"),
@@ -51,8 +60,11 @@ def provision(root, url, codex=None):
         GIT_CONFIG_NOSYSTEM="1",
         GIT_CONFIG_GLOBAL=os.devnull,
     )
-    (root / "codex/config.toml").write_text(
-        f"""
+    config = root / "codex/config.toml"
+    # Replace the directory entry without writing through an old link.
+    with tempfile.NamedTemporaryFile("w", dir=config.parent, encoding="utf-8", delete=False) as out:
+        out.write(
+            f"""
 cli_auth_credentials_store="file"
 model="gpt-5.4"
 model_provider="fixture"
@@ -71,9 +83,9 @@ request_max_retries=0
 stream_max_retries=0
 [projects.{json.dumps(str(root / "work"))}]
 trust_level="trusted"
-""",
-        encoding="utf-8",
-    )
+"""
+        )
+    os.replace(out.name, config)
     return env
 
 
