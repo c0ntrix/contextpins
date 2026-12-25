@@ -248,6 +248,7 @@ class Product(fixture.Trial):
         cue = "Context › ".encode()
         if self.case == "two":
             options = self.shell("contextpins note", b"Choose the matching thread number")
+            self.check("[invoice]" in options and "[backup]" in options, "session labels")
             targets = re.findall(r"^\[(\d+)\] .*?\n  Thread (\S+)\n  Turn   (\S+)", options, re.M)
             self.check(len(targets) == 2, "target count")
             (chosen,) = [index for index, thread, tid in targets if (thread, tid) == (sid, turn)]
@@ -258,6 +259,8 @@ class Product(fixture.Trial):
         else:
             text = self.shell("contextpins note" + (" --draft" if draft else ""), cue)
         self.check(sid in text and turn in text, "displayed target")
+        if self.case == "two":
+            self.check("[invoice]" in text and "[backup]" not in text, "selected label")
         self.pastes.append(self.ms())
         self.note.send(fixture.NOTE.encode())
         self.wait(0.08)
@@ -349,8 +352,11 @@ class Product(fixture.Trial):
                 timeout=5,
                 check=True,
             )
-            for job in self.jobs:
-                job.ui = Terminal([self.binary, "codex"], self.work, job.env)
+            for index, job in enumerate(self.jobs):
+                args = [self.binary, "codex"]
+                if self.case == "two":
+                    args += ["--label", ("invoice", "backup")[index]]
+                job.ui = Terminal(args, self.work, job.env)
                 stack.callback(job.ui.close, True)
                 self.terminals.append(job.ui)
                 job.ui.resize()

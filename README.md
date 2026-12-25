@@ -1,20 +1,20 @@
 # ContextPins
 
-> “The old import file still has to work.”
+> “Oh, and the old CSV still has to work.”
 
-You remembered halfway through a refactor. Which test ran against that file? Has the importer changed since?
+**Which test checked that file?** And has the importer changed since?
 
-ContextPins is a small [Codex skill](skills/contextpins/SKILL.md) for reporting late requirements alongside the original goal. The optional macOS command line tool keeps a local record for Python `unittest` projects.
+ContextPins is a free [Codex skill](skills/contextpins/SKILL.md). It asks Codex to check the original task and each late requirement separately. The optional macOS CLI saves local Python `unittest` results and flags changes to the files you picked.
 
 ## Already working? Send this in Steer
 
 ```text
-Keep the old import file working. Finish the current safe step and continue the
-original task. Add a regression test for the old file. Check both goals and
-name the test and result, or tell me what's still open.
+Finish the current safe step. Keep JSON Lines working and import 7,25 from
+archive-2019.csv as 725 cents. After the last edit, test both and name
+each test and result, or tell me what's still open.
 ```
 
-Replace the first sentence with your requirement. Name the fixture if it might be ambiguous. This works as a request in the client you already use. Check that the task is still running and choose **Steer**. Sending after it finishes can start another turn.
+Adapt the example to your task. Name the fixture if it might be ambiguous. This works as a request in the client you already use. Check that the task is still running and choose **Steer**. Sending after it finishes can start another turn.
 
 | Your intent | What to use |
 | --- | --- |
@@ -27,15 +27,21 @@ Replace the first sentence with your requirement. Name the fixture if it might b
 
 ## Use the skill on the next task
 
-From this checkout, install the two [skill files](skills/contextpins) in a project you trust. This requires Python 3.9 or later. No package install is needed.
+From this checkout, replace the path with an existing project you trust. This copies the [skill files](skills/contextpins) into its `.agents/skills/contextpins/` directory. Python 3.9+ is enough.
 
 ```sh
-tool="$PWD/run"
-cd /path/to/your/project
-"$tool" install-skill
+./run install-skill "/path/to/your/project"
 ```
 
-Start the task with the skill selected, for example `$contextpins Add JSON Lines support to the importer.` Later, send the short note in Steer. The skill asks for a named check per addition in the usual final answer. It has no background process, storage or delivery channel. A skill name typed mid-task did not automatically load its instructions in our [terminal tests](lab/independent/TUI_PROBE.md).
+1. **Start** with `$contextpins Add JSON Lines support to the importer.`
+2. **Steer** with `Keep archive-2019.csv working too. 7,25 should import as 725 cents.`
+3. **Read the final reply.** If the archive is missing, a useful answer might be
+
+   > JSON Lines passed `test_jsonl_rows`.
+   >
+   > `archive-2019.csv` is still open. `test_decimal_comma` passed on a sample row. I couldn't find the archive.
+
+The skill adds instructions only. In [48 terminal trials](lab/independent/SKILL_PTY.md), calling the skill for the first time in a mid-task Steer sent its name without automatically loading its instructions.
 
 ## Try a real test in under a minute
 
@@ -45,7 +51,7 @@ From the checkout on macOS, with Python 3.9+ and Codex CLI on PATH, run
 ./run demo
 ```
 
-Press Enter to send a predefined note during a running test. Press Enter again to edit the watched file. Or try **i** for a model that ignores the note and **l** for a turn that finishes too soon.
+Press Enter to send a predefined note during a running test. Press Enter again to edit the watched file. Try **i** for an ignored note, **l** for a turn that ends too soon or **w** for a test that passes while the old file still fails.
 
 The demo uses a **real local Codex runtime with a scripted model**, an isolated temporary project and a loopback server. No login, external model or account quota is needed. It runs the importer and separate hidden tests, then removes the temporary project. A passing run includes these lines.
 
@@ -58,7 +64,7 @@ Original goal   PASS    Addition   PASS
 STALE   subject.py changed. Rerun the named test.
 ```
 
-Only the demo knows the hidden tests. In a real project, review the named assertion and check the original task separately.
+Only the demo knows the hidden tests. In a real project, review the named assertion and check the original task separately. To see why, run `./run demo --auto --mode weak`. The sample passes with Unix line endings. The old CSV fails with Windows line endings.
 
 ## Install the optional CLI
 
@@ -71,7 +77,15 @@ This builds one executable offline and refuses to overwrite an existing file. Us
 
 **New task.** In your project, start `contextpins codex` and give Codex the original task. This opens the normal terminal UI on a dedicated local app server. Live sessions use your usual Codex settings, permissions and account usage.
 
-**During the task.** In a second terminal in the same project directory, run `contextpins note`. Check the thread and turn, then type the addition. With several tasks, select the matching number. The tool rechecks the exact turn before sending. It never falls back to another turn or retries an uncertain send.
+**During the task.** In a second terminal in the same project directory, run `contextpins note`. Check the thread and turn, then type the addition. For parallel work, give each session a short local label with `contextpins codex --label imports` and select the matching number. The tool rechecks the exact turn before sending. It never falls back to another turn or retries an uncertain send.
+
+If an existing input file matters, pin its contents before sending. You can leave the test choice to the agent.
+
+```sh
+contextpins note --fixture archive-2019.csv
+```
+
+The note and recording command go to your configured model. Only use trusted tests. See [what is stored and sent](docs/usage.md#storage-and-cleanup).
 
 **On return.** Run `contextpins status`. Read delivery and test status separately. Accepted means the server confirmed the selected turn. Open means there is no recorded result. A pass means one named test ran successfully and the listed file contents still match. A watched file can be unrelated to the test. Review both.
 
@@ -80,7 +94,7 @@ Already in an ordinary private CLI or Desktop session? Stay there and use Steer.
 ## Remove it
 
 - Use `contextpins status` in each project and `contextpins forget ID --yes` for each local note you want erased. This also removes its recognized receipt and duplicate protection. It cannot revoke a message already sent.
-- For the skill, remove only `.agents/skills/contextpins/SKILL.md` and `.agents/skills/contextpins/agents/openai.yaml` in the project where you installed it. Keep any edits you want.
+- For the skill, remove only `.agents/skills/contextpins/SKILL.md` and `.agents/skills/contextpins/agents/openai.yaml` in the project where you installed it. Keep any edits you want. Remove the empty `agents` and `contextpins` directories to allow a clean reinstall.
 - Close dedicated sessions. Delete the installed file with `rm "$HOME/.local/bin/contextpins"` if you used the path above. See [storage and cleanup](docs/usage.md#storage-and-cleanup) for leftover directories and custom paths.
 
 ## What we measured
