@@ -347,6 +347,15 @@ class Commands(unittest.TestCase):
         self.assertIn("outside", self.invoke("paste", "123", exit=2))
         self.assertFalse((separate / "notes").exists())
 
+    def test_default_storage_is_also_kept_out_of_projects(self):
+        del self.env["CONTEXTPINS_HOME"]
+        (self.home / ".git").mkdir()
+        self.assertIn("outside", self.invoke("paste", "123", exit=2))
+        self.assertFalse((self.home / ".local").exists())
+        self.env["HOME"] = str(self.root / "some-home")
+        self.assertIn("outside", self.invoke("paste", "123", exit=2))
+        self.assertFalse((self.root / "some-home").exists())
+
     def test_home_path_in_command_is_private_and_quoted(self):
         install = self.home / "an example 'with' spaces"
         self.invoke("install", str(install))

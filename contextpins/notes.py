@@ -29,12 +29,11 @@ STATES = {
 def home():
     custom = os.environ.get("CONTEXTPINS_HOME")
     path = Path(custom or Path.home() / ".local/state/contextpins").expanduser().absolute()
-    if custom:
-        resolved = path.resolve()
-        if resolved.is_relative_to(Path.cwd().resolve()) or any(
-            (p / ".git").exists() for p in (resolved, *resolved.parents)
-        ):
-            raise ValueError("Keep CONTEXTPINS_HOME outside your project and other Git checkouts.")
+    resolved = path.resolve()
+    if resolved.is_relative_to(Path.cwd().resolve()) or any(
+        (p / ".git").exists() for p in (resolved, *resolved.parents)
+    ):
+        raise ValueError("Set CONTEXTPINS_HOME outside your project and other Git checkouts.")
     return path
 
 
@@ -234,25 +233,27 @@ def compose(row, entry):
         sha=pin["test_sha256"],
         fixtures=pin.get("fixtures"),
     )
-    instructions = []
+    instructions = [
+        "After the last edit, check both goals. Name each check and its result or gap in your final answer.",
+        "For this addition, run in the project root within current permissions.",
+    ]
     if not pin["test"]:
-        instructions.append("replace TEST_ID with one focused unittest (module.Class.test_method)")
+        instructions.append("Replace TEST_ID with one focused unittest (module.Class.test_method).")
     if not pin["watches"]:
         instructions.append(
-            "replace SOURCE_FILE with the implementation path, repeating --watch for other relevant source and input files"
+            "Replace SOURCE_FILE with the implementation path. Repeat --watch for related files."
         )
     if pin.get("fixtures"):
         instructions.append(
-            "have that test open each pinned input in Python and assert the behavior on its contents"
+            "Keep --fixture-check unchanged. Do not repeat its paths in --watch. "
+            "Have the test open each pinned input in Python and assert the behavior on its contents."
         )
-    how = ("Please " + " and ".join(instructions) + ". ") if instructions else ""
     return (
         "Additional context. Finish the current safe step and keep the original goal.\n"
         + row["text"]
         + "\n"
-        "Check both goals. For this addition, run in the project root within current permissions. "
-        + how
-        + "Report both results or gaps in your final answer.\n"
+        + " ".join(instructions)
+        + "\n"
         + check
     )
 
