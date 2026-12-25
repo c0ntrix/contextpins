@@ -9,10 +9,19 @@ from contextlib import ExitStack, suppress
 WHEEL = "websockets-15.0.1-py3-none-any.whl"
 EXPECTED = "f7a866fbc1e97b5c617ee4116daaa09b722101d4a3c170c787450ba409f9736f"
 SKILL = ("SKILL.md", "agents/openai.yaml")
+NOTICES = (
+    "README.md",
+    "websockets.LICENSE",
+    "async-timeout.LICENSE",
+    "typeshed.LICENSE",
+    "python.LICENSE",
+)
 
 
 def files(source):
     yield "LICENSE", (source / "LICENSE").read_bytes()
+    for name in NOTICES:
+        yield "vendor/" + name, (source / "vendor" / name).read_bytes()
     for path in sorted((source / "contextpins").glob("*.py")):
         yield str(path.relative_to(source)), path.read_bytes()
     for name in ("__init__", "fixture", "scenarios", "runtime", "shared"):

@@ -130,6 +130,23 @@ class Commands(unittest.TestCase):
         self.assertEqual(skill.read_text(), "custom")
         self.assertFalse(list(self.home.iterdir()))
 
+    def test_installed_application_carries_dependency_notices(self):
+        destination = self.temp / "licenses"
+        self.invoke("install", str(destination))
+        names = [
+            "LICENSE",
+            "vendor/README.md",
+            "vendor/websockets.LICENSE",
+            "vendor/async-timeout.LICENSE",
+            "vendor/typeshed.LICENSE",
+            "vendor/python.LICENSE",
+        ]
+        with zipfile.ZipFile(destination / "contextpins") as app:
+            for name in names:
+                self.assertEqual(app.read(name), (ENTRY.parent / name).read_bytes())
+            self.assertIn(b"Apache License", app.read("vendor/typeshed.LICENSE"))
+            self.assertIn(b"PYTHON SOFTWARE FOUNDATION", app.read("vendor/python.LICENSE"))
+
     def test_foreign_skill_path(self):
         link = self.root / ".agents"
         link.symlink_to(self.home, target_is_directory=True)
