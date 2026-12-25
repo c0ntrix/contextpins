@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from alsokeep.evidence import make_pin
 from alsokeep.notes import Book, compose, deliver, normalize, report
-from alsokeep.transport import Client, Refused, Target, Unavailable, _root_thread
+from alsokeep.transport import Client, Refused, Target, Unavailable, _identity, _root_thread
 
 
 class Fake:
@@ -46,7 +46,14 @@ class Delivery(unittest.TestCase):
         self.book = Book(self.state)
         self.addCleanup(self.book.__exit__)
         self.target = Target(
-            str(self.root), "dir", "socket", "server", str(uuid4()), str(uuid4()), 12, "PRIVATE TITLE"
+            str(self.root),
+            _identity(self.root),
+            "socket",
+            "server",
+            str(uuid4()),
+            str(uuid4()),
+            12,
+            "PRIVATE TITLE",
         )
         self.pin = make_pin(self.root, None, [])
         self.foo = self.draft("Compatibility")

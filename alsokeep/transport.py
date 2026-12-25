@@ -29,7 +29,7 @@ def _websocket():
     # The source tree has an unmodified pure-Python wheel. The single-file
     # installation includes the same modules at top level inside the zipapp.
     wheel = Path(__file__).resolve().parents[1] / "vendor/websockets-15.0.1-py3-none-any.whl"
-    if wheel.is_file():
+    if str(wheel) not in sys.path and wheel.is_file():
         sys.path.insert(0, str(wheel))
     from websockets.sync.client import unix_connect
 
@@ -91,6 +91,8 @@ class Target:
 
 
 def _root_thread(t, root):
+    if not isinstance(t, dict) or not isinstance(t.get("status"), dict):
+        return False
     env = t.get("environments")
     return (
         _identifier(t.get("id"))
@@ -106,6 +108,7 @@ def _root_thread(t, root):
         and t["status"].get("activeFlags") == []
         and isinstance(env, list)
         and len(env) == 1
+        and isinstance(env[0], dict)
         and env[0].get("environmentId") == "local"
         and env[0].get("cwd") == str(root)
     )
@@ -167,7 +170,10 @@ class Client:
                 if "method" in d or type(d.get("id")) is not int or d["id"] != self.seq:
                     continue
                 if "error" in d and "result" not in d:
-                    raise Refused(d["error"].get("code"))
+                    code = d["error"].get("code")
+                    if type(code) is not int:
+                        raise Unavailable("Invalid Codex error.")
+                    raise Refused(code)
                 if "error" in d or not isinstance(d.get("result"), dict):
                     raise Unavailable("Invalid Codex reply.")
                 return d["result"]
@@ -185,13 +191,17 @@ class Client:
     def target(self, root, thread):
         if not _identifier(thread):
             raise Unavailable("Invalid thread identifier.")
-        t = self.read("thread/read", threadId=thread, includeTurns=False)["thread"]
+        t = self.read("thread/read", threadId=thread, includeTurns=False).get("thread")
+        if not isinstance(t, dict):
+            raise Unavailable("Unexpected thread metadata.")
         if t.get("id") != thread or not _root_thread(t, root):
             return None
         turns = self.read(
             "thread/turns/list", threadId=thread, itemsView="notLoaded", sortDirection="desc", limit=2
-        )["data"]
-        if not isinstance(turns, list) or not turns or len(turns) > 2:
+        ).get("data")
+        if not isinstance(turns, list) or not all(isinstance(t, dict) for t in turns):
+            raise Unavailable("Unexpected turn metadata.")
+        if not turns or len(turns) > 2:
             return None
         head = turns[0]
         if (
@@ -201,6 +211,7 @@ class Client:
             or head.get("items") != []
             or head.get("rootTurnId") not in (None, head["id"])
             or type(head.get("startedAt")) is not int
+            or not 0 < head["startedAt"] < 2**34
             or any(old.get("status") not in ("completed", "failed", "interrupted") for old in turns[1:])
         ):
             return None
@@ -212,7 +223,7 @@ class Client:
             thread,
             head["id"],
             head["startedAt"],
-            t.get("name") or "",
+            t["name"] if isinstance(t.get("name"), str) else "",
         )
 
     def discover(self, root):
@@ -220,11 +231,11 @@ class Client:
         loaded = self.read("thread/loaded/list", limit=100)
         if loaded.get("nextCursor"):
             raise Unavailable("Too many loaded threads. Use a dedicated Codex socket.")
-        ids = loaded["data"]
-        if not ids:
-            return []
+        ids = loaded.get("data")
         if not isinstance(ids, list) or len(ids) > 100 or not all(_identifier(s) for s in ids):
             raise Unavailable("Unexpected thread identifiers.")
+        if not ids:
+            return []
         page = self.read(
             "thread/list",
             includedThreadIds=ids,
@@ -234,12 +245,14 @@ class Client:
             useStateDbOnly=True,
             limit=100,
         )
-        if page.get("nextCursor"):
+        if page.get("nextCursor") or not isinstance(page.get("data"), list):
             raise Unavailable("Incomplete list of tasks.")
         safe_ids = {
             t["id"]
             for t in page["data"]
-            if t.get("cwd") == str(root)
+            if isinstance(t, dict)
+            and isinstance(t.get("status"), dict)
+            and t.get("cwd") == str(root)
             and t.get("id") in ids
             and t.get("parentThreadId") is None
             and t.get("attachedToThreadId") is None

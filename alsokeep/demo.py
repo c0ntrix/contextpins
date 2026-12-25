@@ -20,13 +20,22 @@ def prepare(script, row, entry):
     # The fixture recognizes a predefined instruction in user content. Never
     # run arbitrary model input as a shell command, even in this local demo.
     script.proof_request = compose(row, entry)
-    script.proof_command = recorder(entry, row["id"], SAMPLE_TEST, ["subject.py"])
+    script.proof_command = recorder(
+        entry,
+        row["id"],
+        SAMPLE_TEST,
+        ["subject.py"],
+        root=Path(row["root"]),
+        thread=row["binding"]["thread"],
+    )
 
 
 def demo(entry, name, auto, mode):
     case = CASES[name]
     if not shutil.which("codex"):
-        raise ValueError("This demo requires a local Codex CLI. The product page works without it.")
+        raise ValueError(
+            "This demo requires a local Codex CLI. See the README for the standalone skill."
+        )
     goal = "Add JSON Lines support" if name == "import" else "List files and byte sizes recursively"
     print("AlsoKeep    /    Local demo")
     print("Real Codex runtime, scripted model. Temporary files, no account.")

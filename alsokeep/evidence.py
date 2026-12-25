@@ -1,18 +1,21 @@
 """One local unittest receipt per note. Only record() starts project code."""
 
 import fcntl
+import functools
 import hashlib
 import importlib
 import inspect
 import json
 import math
 import os
+import re
 import stat
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+import warnings
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional
@@ -21,24 +24,28 @@ from uuid import UUID, uuid4
 _MARKER = b"# AlsoKeep local receipts v1\n*\n"
 _LIMIT = 65536
 _TIMEOUT = 60
-_OUTCOMES = ("pass", "fail", "skipped", "error", "empty")
+_OUTCOMES = ("pass", "fail", "skipped", "error", "empty", "shadow", "unawaited", "test_drift")
+_UNFINISHED = ("pending", "thread", "edited")
 # The installation path can be a directory or a zipapp. No project data
 # enters the program text. -I excludes the working directory on startup.
 _WORKER = """
 import os, sys
 sys.path.insert(0, sys.argv[1])
 from alsokeep.evidence import _run_one
-os.write(int(sys.argv[3]), _run_one(sys.argv[2]).encode('ascii'))
+os.write(int(sys.argv[3]), _run_one(sys.argv[2], sys.argv[5:], sys.argv[4]).encode('ascii'))
 """
 _RESULTS = {
     "open": ("open", "No test recorded."),
-    "pending": ("error", "Test started but no result was recorded."),
+    "pending": ("error", "No final result. The run may be in progress or interrupted."),
     "pass": ("pass", "One named test passed."),
     "fail": ("fail", "The named test failed."),
     "skipped": ("skipped", "The test was skipped or marked as an expected failure."),
     "error": ("error", "The test or its runner raised an error."),
     "timeout": ("error", "The test exceeded 60 seconds."),
-    "empty": ("invalid", "The runner did not complete exactly the named test."),
+    "empty": ("invalid", "The named test must finish once and return None."),
+    "shadow": ("invalid", "A module with the watched name loaded from another location."),
+    "unawaited": ("invalid", "The test left a coroutine unawaited."),
+    "changing": ("stale", "The receipt changed during inspection. Check again."),
     "invalid": ("invalid", "Cannot read a valid AlsoKeep receipt."),
     "wrong": ("invalid", "The recorded test or watched files do not match the pin."),
     "thread": ("invalid", "The recorded thread does not match the delivery."),
@@ -126,13 +133,43 @@ class _Result(unittest.TestResult):
         self.successes.append(test)
 
 
-def _run_one(name):
-    sys.path.insert(0, os.getcwd())
+def _shadowed(root, watches):
+    """Detect imported names that resolve to a different copy of a watched module."""
+    for name in watches:
+        if not name.endswith(".py"):
+            continue
+        parts = name[:-3].split("/")
+        if parts[-1] == "__init__":
+            parts.pop()
+        keys = [".".join(parts)]
+        if parts[:1] == ["src"]:
+            keys.append(".".join(parts[1:]))
+        for key in keys:
+            loaded = sys.modules.get(key)
+            if loaded is None:
+                continue
+            origin = getattr(loaded, "__file__", None)
+            try:
+                if not origin or not (root / name).samefile(origin):
+                    return True
+            except (OSError, ValueError, TypeError):
+                # Builtins and modules inside a zipapp may have no regular file.
+                return True
+    return False
+
+
+def _run_one(name, watches=(), test_sha256=None):
+    root = Path.cwd()
+    # Watched files may have taken a while to hash. Check the test again
+    # inside the worker, before adding the project to the import path.
+    if test_sha256 and _digest(root, _module(name)) != test_sha256:
+        return "test_drift"
+    sys.path.insert(0, str(root))
     # -B prevents writes but still accepts stale timestamp-based .pyc files.
-    sys.pycache_prefix = str(Path.cwd() / ".alsokeep" / str(uuid4()))
+    sys.pycache_prefix = str(root / ".alsokeep" / str(uuid4()))
     module, cls, method = name.rsplit(".", 2)
     loaded = importlib.import_module(module)
-    if Path(loaded.__file__) != Path.cwd() / _module(name):
+    if Path(loaded.__file__) != root / _module(name):
         return "empty"
     case = vars(loaded).get(cls)
     if (
@@ -149,8 +186,32 @@ def _run_one(name):
     if inspect.iscoroutinefunction(fn) and not issubclass(case, unittest.IsolatedAsyncioTestCase):
         return "empty"
     test = case(method)
+    # unittest can report success for a non-None return (including a coroutine)
+    # or for a custom run() that never called the named method.
+    completed = []
+
+    def finish(value):
+        if inspect.iscoroutine(value):
+            value.close()
+        completed[-1] = value is None
+
+    if inspect.iscoroutinefunction(fn):
+
+        @functools.wraps(fn)
+        async def checked():
+            completed.append(False)
+            finish(await fn(test))
+    else:
+
+        @functools.wraps(fn)
+        def checked():
+            completed.append(False)
+            finish(fn(test))
+
+    setattr(test, method, checked)
     result = _Result()
-    unittest.TestSuite([test]).run(result)
+    with warnings.catch_warnings(record=True) as seen:
+        unittest.TestSuite([test]).run(result)
     if result.errors:
         return "error"
     if result.failures or result.unexpectedSuccesses:
@@ -159,15 +220,33 @@ def _run_one(name):
         return "skipped"
     if result.testsRun != 1 or len(result.successes) != 1 or result.successes[0] is not test:
         return "empty"
-    return "pass" if test.id() == name else "empty"
+    if completed != [True] or test.id() != name:
+        return "empty"
+    # A coroutine object is truthy even when its assertion never executed.
+    if any(
+        issubclass(w.category, RuntimeWarning) and "was never awaited" in str(w.message) for w in seen
+    ):
+        return "unawaited"
+    return "shadow" if _shadowed(root, watches) else "pass"
 
 
-def _run(root, test):
+def _run(root, test, watches=(), test_sha256=None):
     install = str(Path(__file__).parents[1].resolve())
     with tempfile.TemporaryFile() as channel:
         try:
             child = subprocess.run(
-                [sys.executable, "-I", "-B", "-c", _WORKER, install, test, str(channel.fileno())],
+                [
+                    sys.executable,
+                    "-I",
+                    "-B",
+                    "-c",
+                    _WORKER,
+                    install,
+                    test,
+                    str(channel.fileno()),
+                    test_sha256 or "",
+                    *watches,
+                ],
                 cwd=root,
                 pass_fds=(channel.fileno(),),
                 stdin=subprocess.DEVNULL,
@@ -194,6 +273,22 @@ def _private(path, directory=False):
     return info.st_size
 
 
+def _initialize(folder, marker):
+    # The marker cannot itself coordinate two first writers until it exists.
+    # Serialize only setup, without adopting an existing unmarked directory.
+    fd = os.open(folder.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            folder.mkdir(mode=0o700)
+        except FileExistsError:
+            return
+        with os.fdopen(os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as stream:
+            stream.write(_MARKER)
+    finally:
+        os.close(fd)
+
+
 @contextmanager
 def _receipt(root, note_id, create=False):
     """Lock briefly for publication or removal. Never hold a lock across a test."""
@@ -203,15 +298,7 @@ def _receipt(root, note_id, create=False):
     folder = root / ".alsokeep"
     marker = folder / ".gitignore"
     if create:
-        try:
-            folder.mkdir(mode=0o700)
-        except FileExistsError:
-            pass
-        else:
-            with os.fdopen(
-                os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb"
-            ) as stream:
-                stream.write(_MARKER)
+        _initialize(folder, marker)
     try:
         _private(folder, directory=True)
     except FileNotFoundError:
@@ -270,28 +357,54 @@ def _drift(root, module, watches, hashes):
     return None
 
 
-def record(root: Path, note_id: str, test: str, watches: list[str]) -> dict:
+def record(
+    root: Path,
+    note_id: str,
+    test: str,
+    watches: list[str],
+    *,
+    expected_thread: Optional[str] = None,
+    expected_sha256: Optional[str] = None,
+) -> dict:
     """Run one test and write only the outcome, identity and content fingerprints."""
     module = _module(test)
     if not watches:
         raise ValueError("Watch at least one implementation file.")
+    if expected_thread is not None:
+        _uuid(expected_thread)
+    if expected_sha256 is not None and (
+        not isinstance(expected_sha256, str) or not re.fullmatch("[0-9a-f]{64}", expected_sha256)
+    ):
+        raise ValueError("Expected a lowercase SHA-256 test fingerprint.")
     thread = os.environ.get("CODEX_THREAD_ID")
     if thread is not None:
-        _uuid(thread)
+        try:
+            _uuid(thread)
+        except ValueError:
+            if expected_thread is None:
+                raise
+            thread = None
     at = time.time()
     names = _names(watches)
     data = dict(alsokeep_v1=note_id, thread=thread, at=at, test=test, watches=names)
     pending = dict(data, result="pending", run=str(uuid4()))
     with _receipt(root, note_id, create=True) as (path, _):
         _write(path, pending)
-    pin = make_pin(root, test, names)
-    hashes = {module: pin["test_sha256"], **{n: _digest(root, n) for n in names}}
-    result = _run(root, test)
-    result = _drift(root, module, names, hashes) or result
+    if expected_thread is not None and thread != expected_thread:
+        result = "thread"
+    else:
+        pin = make_pin(root, test, names)
+        if expected_sha256 is not None and pin["test_sha256"] != expected_sha256:
+            result = "edited"
+        else:
+            hashes = {module: pin["test_sha256"], **{n: _digest(root, n) for n in names}}
+            result = _run(root, test, names, hashes[module])
+            result = _drift(root, module, names, hashes) or result
+            data["hashes"] = hashes
     with _receipt(root, note_id) as (path, current):
         if current != pending:
             raise ValueError("This run was superseded or removed.")
-        _write(path, dict(data, result=result, hashes=hashes))
+        _write(path, dict(data, result=result))
     return _report(result, test, names, at)
 
 
@@ -300,34 +413,45 @@ def inspect_receipt(
 ) -> dict:
     """Read and revalidate without importing project code or creating files."""
     try:
-        with _receipt(root, note_id) as (_, data):
-            if data is None:
-                return _report("open", pin["test"], pin["watches"])
-        test, names, at = data["test"], data["watches"], data["at"]
-        module = _module(test)
-        if not names or names != _names(names) or module in names:
-            return _report("invalid")
-        if type(at) is not float or not math.isfinite(at) or not 0 < at <= time.time():
-            return _report("invalid")
-        if data["thread"] is not None:
-            _uuid(data["thread"])
-        result = data["result"]
-        if result not in (*_OUTCOMES, "timeout", "pending", "test_drift", "watch_drift"):
-            return _report("invalid")
-        if thread is not None and thread != data["thread"]:
-            result = "thread"
-        elif at < not_before:
-            result = "early"
-        elif (pin["test"] and test != pin["test"]) or (pin["watches"] and names != pin["watches"]):
-            result = "wrong"
-        elif result != "pending":
-            hashes = data["hashes"]
-            if not isinstance(hashes, dict) or set(hashes) != {module, *names}:
-                return _report("invalid")
-            if pin["test"] and hashes[module] != pin["test_sha256"]:
-                result = "edited"
-            else:
-                result = _drift(root, module, names, hashes) or result
-        return _report(result, test, names, at)
+        for _ in range(2):
+            with _receipt(root, note_id) as (_, data):
+                if data is None:
+                    return _report("open", pin["test"], pin["watches"])
+            report = _inspect_snapshot(root, data, pin, thread, not_before)
+            # Hashing can take longer than a rerun. Do not return an obsolete
+            # result or block writers while reading project files.
+            with _receipt(root, note_id) as (_, current):
+                if data == current:
+                    return report
+        return _report("changing", pin["test"], pin["watches"])
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
         return _report("invalid")
+
+
+def _inspect_snapshot(root, data, pin, thread, not_before):
+    test, names, at = data["test"], data["watches"], data["at"]
+    module = _module(test)
+    if not names or names != _names(names) or module in names:
+        return _report("invalid")
+    if type(at) is not float or not math.isfinite(at) or not 0 < at <= time.time():
+        return _report("invalid")
+    if data["thread"] is not None:
+        _uuid(data["thread"])
+    result = data["result"]
+    if result not in (*_OUTCOMES, *_UNFINISHED, "timeout", "watch_drift"):
+        return _report("invalid")
+    if thread is not None and thread != data["thread"]:
+        result = "thread"
+    elif at < not_before:
+        result = "early"
+    elif (pin["test"] and test != pin["test"]) or (pin["watches"] and names != pin["watches"]):
+        result = "wrong"
+    elif result not in _UNFINISHED:
+        hashes = data["hashes"]
+        if not isinstance(hashes, dict) or set(hashes) != {module, *names}:
+            return _report("invalid")
+        if pin["test"] and hashes[module] != pin["test_sha256"]:
+            result = "edited"
+        else:
+            result = _drift(root, module, names, hashes) or result
+    return _report(result, test, names, at)

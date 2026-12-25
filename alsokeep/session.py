@@ -3,6 +3,7 @@
 import hashlib
 import os
 import shutil
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -17,7 +18,9 @@ def _prefix(root):
 
 
 def sockets(root, explicit=None, shared=False):
-    if explicit:
+    if explicit is not None:
+        if not explicit.strip():
+            raise ValueError("An explicit socket needs a path.")
         return [Path(explicit).expanduser().absolute()]
     if shared:
         location = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
@@ -28,13 +31,18 @@ def sockets(root, explicit=None, shared=False):
     return sorted(private_dir(base).glob(f"{_prefix(root)}-*.sock"))
 
 
-def discover(root, explicit=None, shared=False):
+def discover(root, explicit=None, shared=False, *, skipped=None):
     targets = []
     for path in sockets(root, explicit, shared):
         if not (explicit or shared) and not path.is_socket():
             continue
-        with Client(path) as client:
-            targets.extend(client.discover(root))
+        try:
+            with Client(path) as client:
+                targets.extend(client.discover(root))
+        except Unavailable:
+            if explicit or shared or skipped is None:
+                raise
+            skipped.append(path)
     return sorted(targets, key=lambda t: (t.started, t.key))
 
 
@@ -54,6 +62,12 @@ def start(root):
         stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
+    ui = None
+
+    def on_close(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    previous = {sig: signal.signal(sig, on_close) for sig in (signal.SIGTERM, signal.SIGHUP)}
     try:
         until = time.monotonic() + 10
         while not sock.is_socket():
@@ -73,12 +87,15 @@ def start(root):
                 if ui.poll() is not None:
                     return ui.returncode
     finally:
-        if server.poll() is None:
-            server.terminate()
-            try:
-                server.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                server.kill()
-                server.wait()
+        for sig, old in previous.items():
+            signal.signal(sig, old)
+        for process in (ui, server):
+            if process and process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
         if sock.is_symlink() and not sock.exists():
             sock.unlink(missing_ok=True)

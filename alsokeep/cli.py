@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import VERSION, evidence, session
 from .install import install, install_skill
-from .notes import STATES, Book, compose, deliver, report
+from .notes import STATES, Book, compose, deliver, home, report
 from .transport import Unavailable
 
 
@@ -43,8 +43,17 @@ def show(item):
     print(f"  {check['state'].upper()}   {clean(check['detail'])}")
     if check.get("test"):
         print(f"  {clean(check['test'])}  ({item['selection']})")
+    if item["pinned_test"] and item["pinned_test"] != check.get("test"):
+        print("  Expected test  " + clean(item["pinned_test"]))
     if check.get("watches"):
-        print("  Watched  " + ", ".join(clean(x) for x in check["watches"]))
+        pinned = item["pinned_watches"] == check["watches"]
+        print(
+            "  Watched  "
+            + ", ".join(clean(x) for x in check["watches"])
+            + ("  (pinned)" if pinned else "  (agent-selected)")
+        )
+    if item["pinned_watches"] and item["pinned_watches"] != check.get("watches"):
+        print("  Expected files  " + ", ".join(clean(x) for x in item["pinned_watches"]))
     if check.get("at"):
         print("  Checked  " + stamp(check["at"]))
 
@@ -102,6 +111,8 @@ def _parser():
     record.add_argument("id")
     record.add_argument("test")
     record.add_argument("--watch", action="append", required=True)
+    record.add_argument("--expect-thread", help="require the selected Codex thread")
+    record.add_argument("--test-sha256", help="require the original pinned test file")
     return parser
 
 
@@ -111,7 +122,7 @@ def _choose(targets, key):
             "No eligible running task here. For an existing private client, use native Steer "
             "or alsokeep paste. For a new session, use alsokeep codex."
         )
-    if key:
+    if key is not None:
         found = [t for t in targets if t.key == key]
         if len(found) != 1:
             raise ValueError("This target has changed or ended. Nothing sent.")
@@ -156,11 +167,27 @@ def run(args, entry):
     if cmd == "codex":
         return session.start(root)
     if cmd == "record":
-        result = evidence.record(root, args.id, args.test, args.watch)
-        print(result["state"].upper(), clean(args.test), result["detail"])
+        result = evidence.record(
+            root,
+            args.id,
+            args.test,
+            args.watch,
+            expected_thread=args.expect_thread,
+            expected_sha256=args.test_sha256,
+        )
+        print("Test run ", result["state"].upper(), clean(args.test), result["detail"])
+        print("Use alsokeep status to check the note and watched files.")
         return 0 if result["state"] == "pass" else 1
     if cmd in ("targets", "note"):
-        candidates = session.discover(root, args.socket, args.shared)
+        skipped = []
+        candidates = session.discover(root, args.socket, args.shared, skipped=skipped)
+        if skipped:
+            print(
+                f"Skipped {len(skipped)} unavailable session(s). The list may be incomplete.",
+                file=sys.stderr,
+            )
+            if cmd == "note" and args.target is None:
+                raise ValueError("Check alsokeep targets and specify --target before sending.")
         if cmd == "targets":
             if args.json:
                 print(
@@ -203,8 +230,13 @@ def run(args, entry):
                 print("Identical note already exists. No duplicate sent.")
             if args.draft or not new:
                 show(report(row))
-                return 0 if row["state"] in ("draft", "accepted") else 2
+                return 0 if row["state"] == ("draft" if args.draft else "accepted") else 2
             return _send(book, row, entry)
+    if cmd == "status" and not (home() / "notes.sqlite3").exists():
+        if args.id is not None:
+            raise ValueError("No matching note in this project.")
+        print("[]" if args.json else f"{clean(root)}   ·   0 local note(s)")
+        return 0
     with Book() as book:
         rows = book.items(root, args.id)
         if cmd == "status":
@@ -216,7 +248,7 @@ def run(args, entry):
                 for item in items:
                     show(item)
                 if items:
-                    print("\nA pass covers the named test and listed files. Review the assertion.")
+                    print("\nPASS means one test passed. Review its assertions and the watched files.")
             return 0
         row = rows[0]
         if cmd == "send":
@@ -224,8 +256,13 @@ def run(args, entry):
                 show(report(row))
                 raise ValueError("This note cannot be sent again.")
             return _send(book, row, entry)
-        book.discard(row, purge=cmd == "forget")
-        print("Local item removed. Existing Codex messages are unchanged.")
+        retained = book.discard(row, purge=cmd == "forget")
+        print("Local note removed. Existing Codex messages are unchanged.")
+        if cmd == "forget":
+            print("This clears duplicate protection. A later test could create a new receipt.")
+        if retained:
+            print("Could not safely remove the receipt. Inspect .alsokeep manually.", file=sys.stderr)
+            return 2
         return 0
 
 

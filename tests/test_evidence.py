@@ -4,7 +4,9 @@ import py_compile
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -96,6 +98,58 @@ class Evidence(unittest.TestCase):
         self.assertEqual(self.status()["state"], "invalid")
         self.assertEqual(check(self.root, self.note, self.pin, None, 0)["state"], "pass")
 
+    def test_expectations_are_checked_before_import_and_replace_old_pass(self):
+        def guarded():
+            return evidence.record(
+                self.root,
+                self.note,
+                TEST,
+                WATCH,
+                expected_thread=self.thread,
+                expected_sha256=self.pin["test_sha256"],
+            )
+
+        self.assertEqual(guarded()["state"], "pass")
+        self.example(PASS, before="Path('imported').touch()")
+        for value in (str(uuid4()), "invalid", None):
+            with self.subTest(thread=value), patch.dict(os.environ):
+                if value is None:
+                    del os.environ["CODEX_THREAD_ID"]
+                else:
+                    os.environ["CODEX_THREAD_ID"] = value
+                result = guarded()
+                self.assertEqual(result["state"], "invalid")
+                self.assertEqual(result, self.status())
+                self.assertFalse((self.root / "imported").exists())
+        result = guarded()
+        self.assertEqual(result["state"], "stale")
+        self.assertEqual(result, self.status())
+        self.assertFalse((self.root / "imported").exists())
+        self.example(PASS)
+        self.assertEqual(result, self.status())
+        self.assertEqual(guarded()["state"], "pass")
+
+    def test_invalid_expectations(self):
+        for options in ({"expected_thread": "invalid"}, {"expected_sha256": "abc"}):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                evidence.record(self.root, self.note, TEST, WATCH, **options)
+        self.assertFalse(self.store.exists())
+
+    def test_worker_rechecks_test_before_import(self):
+        run = evidence._run
+
+        def change_test(*args):
+            self.example(PASS, before="Path('imported').touch()")
+            return run(*args)
+
+        with patch.object(evidence, "_run", change_test):
+            result = evidence.record(
+                self.root, self.note, TEST, WATCH, expected_sha256=self.pin["test_sha256"]
+            )
+        self.assertFalse((self.root / "imported").exists())
+        self.assertEqual(result["state"], "stale")
+        self.assertEqual(result, self.status())
+
     def test_test_and_watch_choices_must_match(self):
         self.run_test()
         self.assertEqual(self.status(evidence.make_pin(self.root, None, []))["state"], "pass")
@@ -117,6 +171,10 @@ class Evidence(unittest.TestCase):
             ("self.fail()", "@unittest.expectedFailure", "skipped"),
             ("pass", "@unittest.expectedFailure", "fail"),
             ("yield self.fail()", "", "invalid"),
+            ("return False", "", "invalid"),
+            ("return subject.value == 999", "", "invalid"),
+            ("return self.verify()\n    async def verify(self): self.fail()", "", "invalid"),
+            ("self.assertTrue(self.verify())\n    async def verify(self): self.fail()", "", "invalid"),
         ]
         for body, decorator, expected in cases:
             with self.subTest(body=body, decorator=decorator):
@@ -129,6 +187,10 @@ class Evidence(unittest.TestCase):
     def test_empty_or_wrong_test(self):
         for body in (
             "def run(self, result): pass",
+            "def run(self, result):\n"
+            "        result.startTest(self)\n"
+            "        result.addSuccess(self)\n"
+            "        result.stopTest(self)",
             "def id(self): return 'wrong'",
             "test_rule = None",
             "test_rule = unittest.TestCase.tearDown",
@@ -138,6 +200,37 @@ class Evidence(unittest.TestCase):
                 with self.source.open("a") as out:
                     out.write("    " + body + "\n")
                 self.assertEqual(self.run_test()["state"], "invalid")
+
+    def test_async_and_decorated_methods(self):
+        for body, decorator, expected in (
+            (PASS, "", "pass"),
+            ("self.fail()", "", "fail"),
+            ("return False", "", "invalid"),
+            ("self.fail()", "@unittest.skip('later')", "skipped"),
+            ("self.fail()", "@unittest.expectedFailure", "skipped"),
+            ("self.assertEqual(subject.value, 3)", "@patch('subject.value', 3)", "pass"),
+        ):
+            with self.subTest(body=body, decorator=decorator):
+                self.source.write_text(
+                    "import unittest, subject\nfrom unittest.mock import patch\n"
+                    "class Case(unittest.IsolatedAsyncioTestCase):\n"
+                    f"    {decorator}\n    async def test_rule(self): {body}\n"
+                )
+                self.assertEqual(self.run_test()["state"], expected)
+
+    def test_watched_module_shadowed_by_runner(self):
+        self.example("self.assertEqual(json.dumps(1), '1')", before="import json")
+        for name in ("json.py", "json/__init__.py", "src/json.py"):
+            with self.subTest(name=name):
+                path = self.root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("value = 1\n")
+                pin = evidence.make_pin(self.root, TEST, [name])
+                result = evidence.record(self.root, self.note, TEST, [name])
+                self.assertEqual(result["state"], "invalid")
+                self.assertIn("module", result["detail"])
+                self.assertEqual(result, self.status(pin))
+                path.unlink()
 
     def test_changed_files_before_during_and_after(self):
         self.subject.write_text("value = 1  # ready\n")
@@ -187,6 +280,49 @@ class Evidence(unittest.TestCase):
         with patch.object(evidence, "_run", deleted), self.assertRaises(ValueError):
             self.run_test()
         self.assertEqual(self.status()["state"], "open")
+
+    def test_simultaneous_first_records(self):
+        ids = [str(uuid4()) for _ in range(6)]
+        ready = threading.Barrier(len(ids))
+
+        def first(uid):
+            ready.wait(timeout=5)
+            return evidence.record(self.root, uid, TEST, WATCH)
+
+        with ThreadPoolExecutor(len(ids)) as pool:
+            results = list(pool.map(first, ids))
+        for uid, result in zip(ids, results):
+            self.assertEqual(result["state"], "pass")
+            self.assertEqual(evidence.inspect_receipt(self.root, uid, self.pin, self.thread, 0), result)
+
+    def test_snapshot_rechecked_after_hashing(self):
+        self.example("self.assertFalse(Path('fail').exists())")
+        self.pin = evidence.make_pin(self.root, TEST, WATCH)
+        self.assertEqual(self.run_test()["state"], "pass")
+        original = evidence._drift
+
+        def rerun(*args):
+            if not (self.root / "fail").exists():
+                (self.root / "fail").touch()
+                self.assertEqual(self.run_test()["state"], "fail")
+            return original(*args)
+
+        with patch.object(evidence, "_drift", rerun):
+            self.assertEqual(self.status()["state"], "fail")
+
+    def test_repeated_receipt_churn_is_bounded(self):
+        self.run_test()
+
+        def always_changing(*args):
+            with (
+                patch.object(evidence, "_drift", return_value=None),
+                patch.object(evidence, "_run", return_value="pass"),
+            ):
+                self.run_test()
+
+        with patch.object(evidence, "_drift", side_effect=always_changing) as drift:
+            self.assertEqual(self.status()["state"], "stale")
+            self.assertEqual(drift.call_count, 2)
 
     def test_unreadable_receipts_are_invalid(self):
         self.run_test()
