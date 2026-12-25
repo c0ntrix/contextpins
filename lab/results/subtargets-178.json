@@ -1,0 +1,1 @@
+{"active_same_project": 2, "child_cli_rejections": ["raw_id", "derived_key"], "child_lookup": null, "codex": "0.178.0", "completed": 2, "direct_input": {"child": true, "parent": true}, "discovered": ["parent"], "saved_drafts": ["parent"], "server_project_list": ["parent"], "spawn": "multi_agent_v1.spawn_agent"}
