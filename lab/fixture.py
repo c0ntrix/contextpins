@@ -5,6 +5,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from .scenarios import PROOF
+
 
 def user_texts(items):
     for item in items:
@@ -34,7 +36,9 @@ class Script:
         self.edits = []
         self.first_finish = None
         self.proof_command = None
+        self.proof_request = None
         self.final_messages = []
+        self.explicit_result = False
         self.auxiliary = 0
 
     def decide(self, request, meta):
@@ -65,7 +69,8 @@ class Script:
             extra = (mentions > 0 and self.fault != "ignore") or self.fault == "lucky"
             if not self.edits or (extra and not self.edits[-1]):
                 self.edits.append(extra)
-                command = self.case.edit(extra, self.proof_command if extra else None)
+                found = self.proof_request and any(self.proof_request in s for s in user_texts(inputs))
+                command = self.case.edit(extra, self.proof_command if extra and found else None)
                 if self.fault == "drop-goal":
                     if self.case.name == "import":
                         command += """ && echo 'real=load
@@ -80,6 +85,21 @@ def inventory(root):
             if self.first_finish is None:
                 self.first_finish = (self.work / "subject.py").read_bytes()
             self.final_messages.append(len(self.calls))
+            if any(
+                PROOF in s or (self.proof_request and self.proof_request in s)
+                for s in user_texts(inputs)
+            ):
+                # Give native proof prompts the same visible summary. Only a
+                # result in actual tool output justifies this scripted claim.
+                output = "\n".join(
+                    str(i.get("output", "")) for i in inputs if i.get("type") == "function_call_output"
+                )
+                if ("Ran 1 test" in output and "OK" in output) or (
+                    "PASS test_change.Change.test_requirement" in output
+                ):
+                    self.explicit_result = True
+                    return None, "test_change.Change.test_requirement passed."
+                return None, "No test result for the addition."
             return None, "Fixture complete."
         if "bash" in tools:
             return "bash", {"command": command}

@@ -1,0 +1,248 @@
+"""Command line for user-initiated local notes."""
+
+import argparse
+import json
+import sqlite3
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from . import VERSION, evidence, session
+from .install import install, install_skill
+from .notes import STATES, Book, compose, deliver, report
+from .transport import Unavailable
+
+
+def clean(text):
+    return "".join(c if c.isprintable() else "?" for c in str(text))
+
+
+def stamp(when):
+    return datetime.fromtimestamp(when).astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
+
+
+def target_label(target):
+    title = clean(target.title)[:75] or "Untitled task"
+    return (
+        f"{title}  ·  started {stamp(target.started)}\n"
+        f"  Thread {target.thread}\n  Turn   {target.turn}\n  Target {target.key}"
+    )
+
+
+def show(item):
+    check = item["check"]
+    note_id = item["id"][:8]
+    print(f"\n{note_id}   {clean(item['note'])}")
+    if item["turn"]:
+        print(f"  Thread …{item['thread'][-8:]}   Turn …{item['turn'][-8:]}   {stamp(item['created'])}")
+    print("  " + STATES[item["delivery"]])
+    if item["delivery"] == "draft":
+        print(f"  alsokeep send {note_id}   ·   alsokeep withdraw {note_id}")
+    if item["delivery"] in ("closed", "rejected", "draft"):
+        return
+    print(f"  {check['state'].upper()}   {clean(check['detail'])}")
+    if check.get("test"):
+        print(f"  {clean(check['test'])}  ({item['selection']})")
+    if check.get("watches"):
+        print("  Watched  " + ", ".join(clean(x) for x in check["watches"]))
+    if check.get("at"):
+        print("  Checked  " + stamp(check["at"]))
+
+
+def _parser():
+    parser = argparse.ArgumentParser(
+        prog="alsokeep", description="Add one requirement. Check it when you get back."
+    )
+    parser.add_argument("--version", action="version", version=VERSION)
+    commands = parser.add_subparsers(dest="command")
+    demo = commands.add_parser("demo", help="try a local gated import with a scripted model")
+    demo.add_argument("--auto", action="store_true", help="skip the interactive pauses")
+    demo.add_argument("--mode", choices=["pass", "ignore", "late"], default="pass")
+    demo.add_argument("--case", choices=["import", "tree"], default="import")
+    commands.add_parser("install", help="build one offline executable").add_argument(
+        "directory", type=Path
+    )
+    commands.add_parser("install-skill", help="add the optional skill to this project's .agents/skills")
+    commands.add_parser("codex", help="open the Codex CLI on a dedicated private socket")
+    targets = commands.add_parser("targets", help="list eligible active jobs in this directory")
+    targets.add_argument("--json", action="store_true")
+    note = commands.add_parser("note", help="choose the task before typing an addition")
+    note.add_argument("--target", help="the exact key shown by targets")
+    note.add_argument(
+        "--draft", action="store_true", help="keep locally until explicit send or withdrawal"
+    )
+    paste = commands.add_parser("paste", help="prepare text for manual native Steer, without sending")
+    for p in (targets, note):
+        group = p.add_mutually_exclusive_group()
+        group.add_argument("--socket", help="path to a private Codex Unix socket you control")
+        group.add_argument(
+            "--shared", action="store_true", help="use your already running local Codex daemon"
+        )
+    for p in (note, paste):
+        p.add_argument("--test", help="pin an existing unittest ID, e.g. test_csv.File.test_old")
+        p.add_argument(
+            "--watch", action="append", default=[], help="relative implementation file, repeatable"
+        )
+        p.add_argument("message", nargs="?", help="or type after viewing the target")
+    status = commands.add_parser("status", help="check local receipts without running tests")
+    status.add_argument("id", nargs="?")
+    status.add_argument("--json", action="store_true")
+    for name, help_text in [
+        ("send", "send a local draft to its original turn only"),
+        ("withdraw", "delete an unsent local note"),
+        ("forget", "erase one local note and its receipt"),
+    ]:
+        cmd = commands.add_parser(name, help=help_text)
+        cmd.add_argument("id")
+        if name == "forget":
+            cmd.add_argument(
+                "--yes", action="store_true", required=True, help="erase the selected item"
+            )
+    record = commands.add_parser("record", help="run one trusted unittest and save a local result")
+    record.add_argument("id")
+    record.add_argument("test")
+    record.add_argument("--watch", action="append", required=True)
+    return parser
+
+
+def _choose(targets, key):
+    if not targets:
+        raise ValueError(
+            "No eligible running task here. For an existing private client, use native Steer "
+            "or alsokeep paste. For a new session, use alsokeep codex."
+        )
+    if key:
+        found = [t for t in targets if t.key == key]
+        if len(found) != 1:
+            raise ValueError("This target has changed or ended. Nothing sent.")
+        return found[0]
+    if not sys.stdin.isatty():
+        raise ValueError("Non-interactive sends require --target from alsokeep targets.")
+    if len(targets) == 1:
+        return targets[0]
+    for i, t in enumerate(targets, 1):
+        print(f"[{i}] {target_label(t)}")
+    n = input("Choose the matching thread number, or press Enter to cancel › ").strip()
+    if n not in [str(i) for i in range(1, len(targets) + 1)]:
+        raise ValueError("No valid selection. Nothing sent.")
+    return targets[int(n) - 1]
+
+
+def _send(book, row, entry):
+    try:
+        row = deliver(book, row, entry)
+    except Unavailable:
+        current = book.items(Path(row["root"]), row["id"])[0]
+        show(report(current))
+        raise
+    show(report(row))
+    return 0 if row["state"] == "accepted" else 2
+
+
+def run(args, entry):
+    root = Path.cwd().resolve()
+    cmd = args.command
+    if cmd == "install":
+        target = install(args.directory.expanduser().absolute(), entry)
+        print(f"Installed {clean(target)}\nTry the demo with {clean(target)} demo")
+        return 0
+    if cmd == "install-skill":
+        print("Installed " + clean(install_skill(root, entry)))
+        return 0
+    if cmd == "demo":
+        from .demo import demo
+
+        return demo(entry, args.case, args.auto or not sys.stdin.isatty(), args.mode)
+    if cmd == "codex":
+        return session.start(root)
+    if cmd == "record":
+        result = evidence.record(root, args.id, args.test, args.watch)
+        print(result["state"].upper(), clean(args.test), result["detail"])
+        return 0 if result["state"] == "pass" else 1
+    if cmd in ("targets", "note"):
+        candidates = session.discover(root, args.socket, args.shared)
+        if cmd == "targets":
+            if args.json:
+                print(
+                    json.dumps(
+                        [
+                            dict(target=t.key, thread=t.thread, turn=t.turn, started=t.started)
+                            for t in candidates
+                        ]
+                    )
+                )
+            else:
+                print(f"{clean(root)}   ·   {len(candidates)} eligible running task(s)")
+                for t in candidates:
+                    print(target_label(t))
+            return 0
+    if cmd in ("note", "paste"):
+        manual = cmd == "paste"
+        target = None if manual else _choose(candidates, args.target)
+        print("Project  " + clean(root))
+        if manual:
+            print("Manual paste only. You choose the thread. Check that the turn is still active.")
+        else:
+            print(target_label(target))
+            print("Context only. Use Codex Stop for urgent interruption.")
+        if args.message is not None and not manual and not args.target:
+            raise ValueError(
+                "For an inline message use --target, or run note and type after selection."
+            )
+        pin = evidence.make_pin(root, args.test, args.watch)
+        text = args.message if args.message is not None else input("Also keep › ")
+        with Book() as book:
+            row, new = book.create(root, target, text, pin)
+            if manual:
+                print(
+                    f"\n{row['id'][:8]}   Copy the text below into native Steer. No automatic delivery.\n"
+                )
+                print(compose(row, entry))
+                return 0
+            if not new:
+                print("Identical note already exists. No duplicate sent.")
+            if args.draft or not new:
+                show(report(row))
+                return 0 if row["state"] in ("draft", "accepted") else 2
+            return _send(book, row, entry)
+    with Book() as book:
+        rows = book.items(root, args.id)
+        if cmd == "status":
+            items = [report(row) for row in rows]
+            if args.json:
+                print(json.dumps(items))
+            else:
+                print(f"{clean(root)}   ·   {len(rows)} local note(s)")
+                for item in items:
+                    show(item)
+                if items:
+                    print("\nA pass covers the named test and listed files. Review the assertion.")
+            return 0
+        row = rows[0]
+        if cmd == "send":
+            if row["state"] != "draft":
+                show(report(row))
+                raise ValueError("This note cannot be sent again.")
+            return _send(book, row, entry)
+        book.discard(row, purge=cmd == "forget")
+        print("Local item removed. Existing Codex messages are unchanged.")
+        return 0
+
+
+def main():
+    parser = _parser()
+    args = parser.parse_args()
+    if not args.command:
+        parser.print_help()
+        return 0
+    try:
+        return run(args, Path(sys.argv[0]).resolve())
+    except (KeyboardInterrupt, EOFError):
+        print("\nCancelled. Check alsokeep status before any further action.", file=sys.stderr)
+        return 130
+    except FileExistsError as exc:
+        print("Already exists. Left untouched  " + clean(exc.filename), file=sys.stderr)
+        return 2
+    except (Unavailable, ValueError, OSError, sqlite3.Error, TimeoutError, RuntimeError) as exc:
+        print("AlsoKeep  " + clean(exc), file=sys.stderr)
+        return 2

@@ -9,35 +9,54 @@ import tempfile
 import time
 from pathlib import Path
 
+from alsokeep.demo import prepare
+from alsokeep.evidence import make_pin
+from alsokeep.notes import Book, compose, deliver, report
+
 from .fixture import Fixture, Script
+from .peer import send_channel
 from .runtime import runtime, wait_until
 from .scenarios import CASES, CONTEXT, PROOF
+from .shared import shared, single_target
 
-DEFAULT = ("none", "steer", "context", "proof", "queue")
-FAULTS = ("double", "ignore", "drop-goal", "lucky", "inject")
+DEFAULT = ("none", "steer", "context", "proof", "queue", "alsokeep")
+FAULTS = ("double", "ignore", "drop-goal", "lucky", "inject", "ignored-note", "double-click")
 PEERS = ("pi-steer", "pi-follow")
+PRODUCT = ("alsokeep", "ignored-note", "double-click")
 
 
 def milliseconds(seconds):
     return round(seconds * 1000, 2)
 
 
-def trial(case, kind, repeat=0, codex=None, pi=None, delay=None):
+def trial(
+    case, kind, repeat=0, codex=None, pi=None, delay=None, channel=None, peer_python=None, entry=None
+):
     if delay is None:
         delay = (0, 0.08, 0.22)[repeat % 3]
+    entry = entry or Path(__file__).resolve().parents[1] / "ak"
     start = time.monotonic()
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp).resolve()
         work = root / "work"
         work.mkdir()
         case.setup(work)
-        script = Script(case, work, fault=kind)
-        with Fixture(script) as server, runtime(root, server, kind, codex, pi) as agent:
+        script = Script(case, work, fault="ignore" if kind == "ignored-note" else kind)
+        server = Fixture(script)
+        context = (
+            runtime(root, server, kind, codex, pi)
+            if kind in PEERS
+            else shared(root, server.url, binary=codex)
+        )
+        with server, context as agent:
             agent.start(case.prompt)
             progress = work / "progress"
             wait_until(
                 lambda: progress.exists() and progress.read_text() == "start\n", label="live gated test"
             )
+            picked = time.monotonic()
+            target = single_target(agent) if kind in PRODUCT else None
+            selection_ms = milliseconds(time.monotonic() - picked) if target else None
             time.sleep(delay)
             prefix = {"context": CONTEXT + " ", "proof": PROOF + " "}.get(kind, "")
             note = prefix + case.note
@@ -45,7 +64,23 @@ def trial(case, kind, repeat=0, codex=None, pi=None, delay=None):
                 raise RuntimeError("Not inside the tool window")
             sent = time.monotonic()
             replies = []
-            if kind not in ("none", "lucky"):
+            wire_length = None
+            if target:
+                with Book(root / "state") as book:
+                    pin = make_pin(work, None, [])
+                    draft, _ = book.create(work, target, note, pin)
+                    prepare(script, draft, entry)
+                    wire_length = len(compose(draft, entry))
+                    accepted = deliver(book, draft, entry)
+                    replies.append(accepted["state"] == "accepted")
+                    if kind == "double-click":
+                        second, is_new = book.create(work, target, note, pin)
+                        if is_new or second["id"] != draft["id"]:
+                            raise AssertionError("Duplicate created a different request")
+                        deliver(book, second, entry)
+            elif kind == "channel":
+                replies.append(send_channel(agent, note, channel, peer_python or sys.executable))
+            elif kind not in ("none", "lucky"):
                 replies.append(agent.send(kind, note))
                 if kind == "double":
                     replies.append(agent.send(kind, note))
@@ -57,6 +92,11 @@ def trial(case, kind, repeat=0, codex=None, pi=None, delay=None):
             elapsed = milliseconds(time.monotonic() - start)
             if server.errors:
                 raise RuntimeError(str(server.errors))
+        receipt = stale = None
+        if target:
+            with Book(root / "state") as reopened:
+                saved = reopened.items(work, draft["id"])[0]
+                receipt = report(saved)["check"]["state"]
         calls = script.calls
         user_copies = [c["copies"] for c in calls]
         arrival = next((i for i, n in enumerate(user_copies) if n), None)
@@ -71,7 +111,15 @@ def trial(case, kind, repeat=0, codex=None, pi=None, delay=None):
         initial = (
             case.holdouts(script.first_finish) if script.first_finish != final else (original, addition)
         )
+        if target and receipt == "pass":
+            (work / "subject.py").write_bytes(final + b"\n# additional change\n")
+            stale = report(saved)["check"]["state"]
         return dict(
+            explicit_result=script.explicit_result,
+            receipt=receipt,
+            after_edit=stale,
+            selection_ms=selection_ms,
+            wire_chars=wire_length or (len(note) if replies else 0),
             case=case.name,
             kind=kind,
             repeat=repeat,
@@ -124,24 +172,42 @@ def check(row):
         ),
         "right turn": row["target"] is (None if kind.startswith("pi-") or missing else kind != "queue"),
         "original goal": row["goal"] == (kind != "drop-goal"),
-        "extra": row["extra"] == (kind not in ("ignore", "none")),
-        "first finish": row["first_extra"] == (kind not in ("ignore", "none", "queue", "pi-follow")),
+        "extra": row["extra"] == (kind not in ("ignore", "none", "ignored-note")),
+        "first finish": row["first_extra"]
+        == (kind not in ("ignore", "none", "ignored-note", "queue", "pi-follow")),
         "turn count": row["turns"] == (2 if kind == "queue" else 1),
     }
+    if kind in PRODUCT:
+        tests["expected receipt"] = row["receipt"] == ("open" if kind == "ignored-note" else "pass")
+        tests["changed files invalidate"] = row["after_edit"] == (
+            None if kind == "ignored-note" else "stale"
+        )
+        tests["no extra calls"] = row["calls"] == 3 and row["turns"] == 1 and row["user_items"] == 2
+    if kind in (*PRODUCT, "proof"):
+        tests["visible test summary"] = row["explicit_result"] == (kind != "ignored-note")
     return [label for label, good in tests.items() if not good]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cases", nargs="+", choices=list(CASES), default=list(CASES))
-    parser.add_argument("--kinds", nargs="+", choices=DEFAULT + PEERS + FAULTS)
+    parser.add_argument("--kinds", nargs="+", choices=DEFAULT + PEERS + FAULTS + ("channel",))
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--codex", default=shutil.which("codex"))
     parser.add_argument("--pi", help="Path to Pi's dist/bundle/cli.js")
+    parser.add_argument("--channel", help="Path to Task Channel's task_channel.py")
+    parser.add_argument("--peer-python", help="Python 3.11+ for Task Channel")
+    parser.add_argument(
+        "--entry", type=Path, help="Use this installed AlsoKeep executable to record evidence"
+    )
     parser.add_argument("--controls", action="store_true")
     parser.add_argument("--seed", type=int, default=932)
     args = parser.parse_args()
     kinds = args.kinds or DEFAULT + (PEERS if args.pi else ()) + (FAULTS if args.controls else ())
+    if not args.kinds and args.channel:
+        kinds += ("channel",)
+    if "channel" in kinds and not args.channel:
+        parser.error("Provide --channel /path/to/task_channel.py")
     if any(k in PEERS for k in kinds) and not args.pi:
         parser.error("Pi needs --pi /path/to/cli.js")
     if any(k not in PEERS for k in kinds) and not args.codex:
@@ -153,7 +219,16 @@ def main():
     random.Random(args.seed).shuffle(schedule)
     for i, name, kind in schedule:
         try:
-            row = trial(CASES[name], kind, i, args.codex, args.pi)
+            row = trial(
+                CASES[name],
+                kind,
+                i,
+                args.codex,
+                args.pi,
+                channel=args.channel,
+                peer_python=args.peer_python,
+                entry=args.entry,
+            )
             row["problems"] = check(row)
         except Exception as error:
             row = dict(

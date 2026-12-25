@@ -1,0 +1,126 @@
+"""Real, account-free Codex demo. Only synthetic files and scripted tool calls."""
+
+import shutil
+import tempfile
+from pathlib import Path
+
+from lab.fixture import Fixture, Script
+from lab.runtime import wait_until
+from lab.scenarios import CASES
+from lab.shared import shared, single_target
+
+from .cli import show
+from .evidence import make_pin
+from .notes import Book, compose, deliver, recorder, report
+
+SAMPLE_TEST = "test_change.Change.test_requirement"
+
+
+def prepare(script, row, entry):
+    # The fixture recognizes a predefined instruction in user content. Never
+    # run arbitrary model input as a shell command, even in this local demo.
+    script.proof_request = compose(row, entry)
+    script.proof_command = recorder(entry, row["id"], SAMPLE_TEST, ["subject.py"])
+
+
+def demo(entry, name, auto, mode):
+    case = CASES[name]
+    if not shutil.which("codex"):
+        raise ValueError("This demo requires a local Codex CLI. The product page works without it.")
+    goal = "Add JSON Lines support" if name == "import" else "List files and byte sizes recursively"
+    print("AlsoKeep    /    Local demo")
+    print("Real Codex runtime, scripted model. Temporary files, no account.")
+    print(f"\nOriginal goal   {goal}\nLate context    {case.note}")
+    if not auto:
+        choice = input(
+            "\nEnter to try it  ·  i to ignore the note  ·  l to finish too soon  ·  q to quit  › "
+        ).strip()
+        if choice not in ("", "i", "l"):
+            print("Demo cancelled.")
+            return 0
+        mode = {"i": "ignore", "l": "late"}.get(choice, mode)
+    with tempfile.TemporaryDirectory(prefix="ak-") as directory:
+        root = Path(directory).resolve()
+        work = root / "work"
+        script = Script(case, work, fault=mode)
+        with Fixture(script) as server, shared(root, server.url) as owner:
+            case.setup(work)
+            owner.start(case.prompt)
+            step = work / "progress"
+            wait_until(
+                lambda: step.is_file() and step.read_text() == "start\n", label="gated test start"
+            )
+            target = single_target(owner)
+            print(
+                f"\n1   Running the original test  ·  Codex {owner.info['userAgent'].split('/')[1].split()[0]}"
+            )
+            print(f"    Thread …{owner.thread[-8:]}   Turn …{owner.turn[-8:]}")
+            with Book(root / "state") as book:
+                row, _ = book.create(work, target, case.note, make_pin(work, None, []))
+                prepare(script, row, entry)
+                if mode == "late":
+                    (work / "release").touch()
+                    metrics = owner.finish(mode)
+                    print("    The original turn ended just before send.")
+                elif mode == "ignore":
+                    print("    This script will ignore the note even if it arrives.")
+                result = deliver(book, row, entry)
+                if mode != "late":
+                    if result["state"] != "accepted":
+                        raise RuntimeError("The test server did not confirm the intended turn.")
+                    print("2   Accepted while the test was running. No evidence yet.", flush=True)
+                    (work / "release").touch()
+                    metrics = owner.finish(mode)
+                else:
+                    print("2   Refused locally. No follow-up was started.")
+            counts = [call["copies"] for call in script.calls]
+            correct = (
+                len(counts) == 3
+                and counts == ([0, 0, 0] if mode == "late" else [0, 1, 1])
+                and all(c["turn"] == owner.turn and c["thread"] == owner.thread for c in script.calls)
+            )
+            if (
+                not correct
+                or metrics["turns"] != 1
+                or step.read_text() != "start\nend\n"
+                or metrics["tool_exits"] != [0, 0]
+                or server.errors
+            ):
+                raise RuntimeError(
+                    "Unexpected demo trace. Check the installed Codex version and test logs."
+                )
+            print(f"    Tool completed once   ·   One turn   ·   {len(script.calls)} model requests")
+            print(
+                "    No note reached the model."
+                if mode == "late"
+                else "    The next request had one copy. Later history retained it."
+            )
+        # Close both the server and the local database before checking evidence.
+        with Book(root / "state") as reopened:
+            stored = reopened.items(work, row["id"])[0]
+            print("\n3   Back at your desk   /   alsokeep status")
+            summary = report(stored)
+            show(summary)
+            original, extra = case.holdouts((work / "subject.py").read_bytes())
+            print("\n    Separate hidden tests for this demo only")
+            print(
+                f"    Original goal   {'PASS' if original else 'FAIL'}    Addition   {'PASS' if extra else 'FAIL'}"
+            )
+            if (
+                not original
+                or extra != (mode == "pass")
+                or summary["check"]["state"] != ("pass" if mode == "pass" else "open")
+                or summary["delivery"] != ("closed" if mode == "late" else "accepted")
+            ):
+                raise RuntimeError("Unexpected demo result. No successful verification claimed.")
+            if mode == "pass" and (
+                auto or input("\nEnter to change a watched file  ·  q to finish  › ").strip() == ""
+            ):
+                with (work / "subject.py").open("a", encoding="utf-8") as file:
+                    file.write("\n# Subsequent edit\n")
+                changed = report(stored)["check"]
+                if changed["state"] != "stale":
+                    raise RuntimeError("The edited source was not detected.")
+                print("    STALE   subject.py changed. Rerun the named test.")
+    print("\nDemo removed its temporary project and notes.")
+    return 0
