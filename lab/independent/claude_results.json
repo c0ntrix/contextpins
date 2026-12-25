@@ -1,0 +1,1267 @@
+{
+  "fixture": "Claude Code stream-json, synthetic Messages responses, macOS loopback",
+  "time_utc": "2026-12-25T20:59:20.251044+00:00",
+  "system": "macOS 27.3 arm64",
+  "rows": [
+    {
+      "case": "control",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": null,
+      "sent_to_first_input_ms": null,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        0,
+        0
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 0,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": false,
+      "primary": true,
+      "alias": false,
+      "classification": "no-note",
+      "iteration": 1,
+      "matches_prediction": true
+    },
+    {
+      "case": "short_early",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 33.4,
+      "sent_to_first_input_ms": 331.6,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": true,
+      "classification": "both-pass",
+      "iteration": 1,
+      "matches_prediction": true
+    },
+    {
+      "case": "short_late",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 245.2,
+      "sent_to_first_input_ms": 90.7,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": true,
+      "classification": "both-pass",
+      "iteration": 1,
+      "matches_prediction": true
+    },
+    {
+      "case": "framed_early",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 35.1,
+      "sent_to_first_input_ms": 332.7,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": true,
+      "classification": "both-pass",
+      "iteration": 1,
+      "matches_prediction": true
+    },
+    {
+      "case": "framed_late",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 245.3,
+      "sent_to_first_input_ms": 127.9,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": true,
+      "classification": "both-pass",
+      "iteration": 1,
+      "matches_prediction": true
+    },
+    {
+      "case": "duplicate",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 35.1,
+      "sent_to_first_input_ms": 335.1,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        2,
+        2
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 2,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": true,
+      "classification": "duplicate",
+      "iteration": 1,
+      "matches_prediction": true
+    },
+    {
+      "case": "withheld",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 32.5,
+      "sent_to_first_input_ms": 118.9,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        0,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": false,
+      "primary": true,
+      "alias": false,
+      "classification": "after-first-boundary",
+      "iteration": 1,
+      "matches_prediction": true
+    },
+    {
+      "case": "ignored",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 35.1,
+      "sent_to_first_input_ms": 331.2,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": false,
+      "classification": "alias-failed-despite-input",
+      "iteration": 1,
+      "matches_prediction": true
+    },
+    {
+      "case": "lost_goal",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 35.1,
+      "sent_to_first_input_ms": 322.0,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": false,
+      "alias": true,
+      "classification": "primary-failed",
+      "iteration": 1,
+      "matches_prediction": true
+    },
+    {
+      "case": "control",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": null,
+      "sent_to_first_input_ms": null,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        0,
+        0
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 0,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": false,
+      "primary": true,
+      "alias": false,
+      "classification": "no-note",
+      "iteration": 2,
+      "matches_prediction": true
+    },
+    {
+      "case": "short_early",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 35.1,
+      "sent_to_first_input_ms": 338.9,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": true,
+      "classification": "both-pass",
+      "iteration": 2,
+      "matches_prediction": true
+    },
+    {
+      "case": "short_late",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 245.3,
+      "sent_to_first_input_ms": 131.2,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": true,
+      "classification": "both-pass",
+      "iteration": 2,
+      "matches_prediction": true
+    },
+    {
+      "case": "framed_early",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 35.2,
+      "sent_to_first_input_ms": 334.9,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": true,
+      "classification": "both-pass",
+      "iteration": 2,
+      "matches_prediction": true
+    },
+    {
+      "case": "framed_late",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 242.1,
+      "sent_to_first_input_ms": 113.4,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": true,
+      "classification": "both-pass",
+      "iteration": 2,
+      "matches_prediction": true
+    },
+    {
+      "case": "duplicate",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 35.1,
+      "sent_to_first_input_ms": 321.0,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        2,
+        2
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 2,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": true,
+      "classification": "duplicate",
+      "iteration": 2,
+      "matches_prediction": true
+    },
+    {
+      "case": "withheld",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 31.7,
+      "sent_to_first_input_ms": 121.5,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        0,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": false,
+      "primary": true,
+      "alias": false,
+      "classification": "after-first-boundary",
+      "iteration": 2,
+      "matches_prediction": true
+    },
+    {
+      "case": "ignored",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 35.1,
+      "sent_to_first_input_ms": 318.4,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": false,
+      "classification": "alias-failed-despite-input",
+      "iteration": 2,
+      "matches_prediction": true
+    },
+    {
+      "case": "lost_goal",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 35.2,
+      "sent_to_first_input_ms": 324.2,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": false,
+      "alias": true,
+      "classification": "primary-failed",
+      "iteration": 2,
+      "matches_prediction": true
+    },
+    {
+      "case": "control",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": null,
+      "sent_to_first_input_ms": null,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        0,
+        0
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 0,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": false,
+      "primary": true,
+      "alias": false,
+      "classification": "no-note",
+      "iteration": 3,
+      "matches_prediction": true
+    },
+    {
+      "case": "short_early",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 35.1,
+      "sent_to_first_input_ms": 311.1,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": true,
+      "classification": "both-pass",
+      "iteration": 3,
+      "matches_prediction": true
+    },
+    {
+      "case": "short_late",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 244.4,
+      "sent_to_first_input_ms": 114.0,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": true,
+      "classification": "both-pass",
+      "iteration": 3,
+      "matches_prediction": true
+    },
+    {
+      "case": "framed_early",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 35.1,
+      "sent_to_first_input_ms": 320.0,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": true,
+      "classification": "both-pass",
+      "iteration": 3,
+      "matches_prediction": true
+    },
+    {
+      "case": "framed_late",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 245.3,
+      "sent_to_first_input_ms": 108.7,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": true,
+      "classification": "both-pass",
+      "iteration": 3,
+      "matches_prediction": true
+    },
+    {
+      "case": "duplicate",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 30.1,
+      "sent_to_first_input_ms": 329.8,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        2,
+        2
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 2,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": true,
+      "classification": "duplicate",
+      "iteration": 3,
+      "matches_prediction": true
+    },
+    {
+      "case": "withheld",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 31.0,
+      "sent_to_first_input_ms": 119.9,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        0,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": false,
+      "primary": true,
+      "alias": false,
+      "classification": "after-first-boundary",
+      "iteration": 3,
+      "matches_prediction": true
+    },
+    {
+      "case": "ignored",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 33.0,
+      "sent_to_first_input_ms": 334.9,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": false,
+      "classification": "alias-failed-despite-input",
+      "iteration": 3,
+      "matches_prediction": true
+    },
+    {
+      "case": "lost_goal",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 35.2,
+      "sent_to_first_input_ms": 331.8,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": false,
+      "alias": true,
+      "classification": "primary-failed",
+      "iteration": 3,
+      "matches_prediction": true
+    },
+    {
+      "case": "control",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": null,
+      "sent_to_first_input_ms": null,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        0,
+        0
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 0,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": false,
+      "primary": true,
+      "alias": false,
+      "classification": "no-note",
+      "iteration": 4,
+      "matches_prediction": true
+    },
+    {
+      "case": "short_early",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 32.5,
+      "sent_to_first_input_ms": 332.9,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": true,
+      "classification": "both-pass",
+      "iteration": 4,
+      "matches_prediction": true
+    },
+    {
+      "case": "short_late",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 245.3,
+      "sent_to_first_input_ms": 109.0,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": true,
+      "classification": "both-pass",
+      "iteration": 4,
+      "matches_prediction": true
+    },
+    {
+      "case": "framed_early",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 35.2,
+      "sent_to_first_input_ms": 312.5,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": true,
+      "classification": "both-pass",
+      "iteration": 4,
+      "matches_prediction": true
+    },
+    {
+      "case": "framed_late",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 245.2,
+      "sent_to_first_input_ms": 112.6,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": true,
+      "classification": "both-pass",
+      "iteration": 4,
+      "matches_prediction": true
+    },
+    {
+      "case": "duplicate",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 35.1,
+      "sent_to_first_input_ms": 322.5,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        2,
+        2
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 2,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": true,
+      "classification": "duplicate",
+      "iteration": 4,
+      "matches_prediction": true
+    },
+    {
+      "case": "withheld",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 33.2,
+      "sent_to_first_input_ms": 123.1,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        0,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": false,
+      "primary": true,
+      "alias": false,
+      "classification": "after-first-boundary",
+      "iteration": 4,
+      "matches_prediction": true
+    },
+    {
+      "case": "ignored",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 31.4,
+      "sent_to_first_input_ms": 311.6,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": false,
+      "classification": "alias-failed-despite-input",
+      "iteration": 4,
+      "matches_prediction": true
+    },
+    {
+      "case": "lost_goal",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 35.1,
+      "sent_to_first_input_ms": 338.8,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": false,
+      "alias": true,
+      "classification": "primary-failed",
+      "iteration": 4,
+      "matches_prediction": true
+    },
+    {
+      "case": "control",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": null,
+      "sent_to_first_input_ms": null,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        0,
+        0
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 0,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": false,
+      "primary": true,
+      "alias": false,
+      "classification": "no-note",
+      "iteration": 5,
+      "matches_prediction": true
+    },
+    {
+      "case": "short_early",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 30.6,
+      "sent_to_first_input_ms": 343.2,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": true,
+      "classification": "both-pass",
+      "iteration": 5,
+      "matches_prediction": true
+    },
+    {
+      "case": "short_late",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 245.2,
+      "sent_to_first_input_ms": 110.7,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": true,
+      "classification": "both-pass",
+      "iteration": 5,
+      "matches_prediction": true
+    },
+    {
+      "case": "framed_early",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 31.9,
+      "sent_to_first_input_ms": 331.8,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": true,
+      "classification": "both-pass",
+      "iteration": 5,
+      "matches_prediction": true
+    },
+    {
+      "case": "framed_late",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 245.3,
+      "sent_to_first_input_ms": 128.4,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": true,
+      "classification": "both-pass",
+      "iteration": 5,
+      "matches_prediction": true
+    },
+    {
+      "case": "duplicate",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 35.1,
+      "sent_to_first_input_ms": 340.1,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        2,
+        2
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 2,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": true,
+      "classification": "duplicate",
+      "iteration": 5,
+      "matches_prediction": true
+    },
+    {
+      "case": "withheld",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 35.7,
+      "sent_to_first_input_ms": 121.6,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        0,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": false,
+      "primary": true,
+      "alias": false,
+      "classification": "after-first-boundary",
+      "iteration": 5,
+      "matches_prediction": true
+    },
+    {
+      "case": "ignored",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 35.1,
+      "sent_to_first_input_ms": 337.9,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": true,
+      "alias": false,
+      "classification": "alias-failed-despite-input",
+      "iteration": 5,
+      "matches_prediction": true
+    },
+    {
+      "case": "lost_goal",
+      "version": "2.1.358",
+      "gate_once": true,
+      "patch_once": true,
+      "sent_after_start_ms": 30.3,
+      "sent_to_first_input_ms": 347.2,
+      "requests": 3,
+      "results": 1,
+      "note_counts": [
+        0,
+        1,
+        1
+      ],
+      "goal_counts": [
+        1,
+        1,
+        1
+      ],
+      "note_replays": 1,
+      "gate_result_in_second": true,
+      "context_wrapper_in_second": true,
+      "primary": false,
+      "alias": true,
+      "classification": "primary-failed",
+      "iteration": 5,
+      "matches_prediction": true
+    }
+  ]
+}
