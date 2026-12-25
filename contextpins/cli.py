@@ -40,10 +40,12 @@ def target_label(target):
     )
 
 
-def show(item):
+def show(item, *, job="", digits=8):
     check = item["check"]
-    note_id = item["id"][:8]
-    print(f"\n{note_id}   {clean(item['note'])}")
+    local = item.get("local_check")
+    note_id = item["id"][:digits]
+    prefix = f"{job}  " if job.startswith("[") else ""
+    print(f"\n{note_id}   {prefix}{clean(item['note'])}")
     if item["turn"]:
         print(f"  Thread …{item['thread'][-8:]}   Turn …{item['turn'][-8:]}   {stamp(item['created'])}")
     print("  " + STATES[item["delivery"]])
@@ -53,6 +55,8 @@ def show(item):
         print(f"  contextpins send {note_id}   ·   contextpins withdraw {note_id}")
     if item["delivery"] in ("closed", "rejected", "draft"):
         return
+    if local:
+        print("  Original recording")
     print(f"  {check['state'].upper()}   {clean(check['detail'])}")
     if check.get("test"):
         print(f"  {clean(check['test'])}  ({item['selection']})")
@@ -71,6 +75,37 @@ def show(item):
         print("  Expected files  " + ", ".join(clean(x) for x in pinned_sources))
     if check.get("at"):
         print("  Checked  " + stamp(check["at"]))
+    if local:
+        print("  Local recheck" + ("  " + stamp(local["at"]) if local.get("at") else ""))
+        print(f"  {local['state'].upper()}   {clean(local['detail'])}")
+        if local.get("test"):
+            print("  " + clean(local["test"]))
+            print("  Files  " + ", ".join(clean(x) for x in local["watches"]))
+
+
+def show_notes(rows, items):
+    """Keep delivery and both kinds of evidence visible across parallel tasks."""
+    digits = 8
+    while digits < 36 and len({i["id"][:digits] for i in items}) < len(items):
+        digits += 1
+    table = [("Note ID", "Job", "Delivery", "Recorded", "Local recheck")]
+    for row, item in zip(rows, items):
+        binding = row["binding"]
+        label = session.label_for(binding["socket"]) if binding else None
+        job = f"[{label}]" if label else "…" + item["thread"][-8:] if binding else "—"
+        show(item, job=job, digits=digits)
+        delivery = item["delivery"]
+        original = (
+            "—" if delivery in ("draft", "closed", "rejected") else item["check"]["state"].upper()
+        )
+        local = (item["local_check"] or {}).get("state", "—").upper()
+        table.append((item["id"][:digits], job, delivery, original, local))
+    if len(items) > 1:
+        print()
+        widths = [max(map(len, column)) for column in zip(*table)]
+        for line in table:
+            print("  ".join(cell.ljust(width) for cell, width in zip(line, widths)).rstrip())
+        print("Use contextpins status ID for one note.")
 
 
 def _parser():
@@ -124,6 +159,10 @@ def _parser():
     status = commands.add_parser("status", help="check local receipts without running tests")
     status.add_argument("id", nargs="?")
     status.add_argument("--json", action="store_true")
+    recheck = commands.add_parser(
+        "recheck", help="review and rerun a recorded test locally, with confirmation"
+    )
+    recheck.add_argument("id", help="short note ID from status")
     for name, help_text in [
         ("send", "send a local draft to its original turn only"),
         ("withdraw", "delete an unsent local note"),
@@ -185,6 +224,54 @@ def _send(book, row, entry):
     return 0 if row["state"] == "accepted" else 2
 
 
+def _recheck(book, root, row):
+    if row["state"] not in ("manual", "accepted", "unknown"):
+        raise ValueError("No recorded test for this delivery state.")
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise ValueError("Run recheck in an interactive terminal to review the test first.")
+    uid = row["id"]
+    args = (
+        root,
+        uid,
+        row["pin"],
+        (row["binding"] or {}).get("thread"),
+        row["attempted"] or row["created"],
+        book.rechecks,
+    )
+    plan = evidence.recheck_plan(*args)
+    pin = plan.pin
+    print("Project  " + clean(root))
+    print(f"Note     {uid[:8]}   " + clean(row["text"]))
+    print("Test     " + clean(pin["test"]))
+    for name in pin["watches"]:
+        print("Watch    " + clean(name))
+    for name in pin["fixtures"]:
+        print("Input    " + clean(name))
+    print("This runs project code with your permissions and saves a separate local result.")
+    print("Delivery and the original recording stay unchanged. No message will be sent.")
+    if input("Run this trusted test? [y/N] ").strip().lower() not in ("y", "yes"):
+        print("Cancelled. No test ran.")
+        return 0
+    # Creating the store takes an exclusive lock on its parent. Do this before
+    # taking a shared lock on that same directory to guard against deletion.
+    evidence.initialize_receipts(book.rechecks)
+    with book.guard(), evidence.reserve_recheck(root, uid):
+        if book.items(root, uid) != [row] or evidence.recheck_plan(*args) != plan:
+            raise ValueError("The note, test or files changed during review. No test ran.")
+        result = evidence.record(
+            root,
+            uid,
+            pin["test"],
+            pin["watches"],
+            expected_sha256=pin["test_sha256"],
+            expected_fixtures=pin["fixtures"],
+            recheck=plan,
+        )
+    print("Local recheck ", result["state"].upper(), clean(result["detail"]))
+    print("Use contextpins status " + uid[:8] + " to see both results.")
+    return 0 if result["state"] == "pass" else 1
+
+
 def run(args, entry):
     root = Path.cwd().resolve()
     cmd = args.command
@@ -205,6 +292,10 @@ def run(args, entry):
     if cmd == "codex":
         return session.start(root, args.label)
     if cmd == "record":
+        if len(args.id) != 36:
+            raise ValueError(
+                "record needs the full ID. For an existing test use contextpins recheck ID."
+            )
         if args.project_key is not None and args.project_key != project_key(root, args.id):
             raise ValueError("This command belongs to another project directory. No test ran.")
         fixtures = {}
@@ -287,7 +378,7 @@ def run(args, entry):
                 show(report(row))
                 return 0 if row["state"] == ("draft" if args.draft else "accepted") else 2
             return _send(book, row, entry)
-    if cmd == "status" and not (home() / "notes.sqlite3").exists():
+    if cmd in ("status", "recheck") and not (home() / "notes.sqlite3").exists():
         if args.id is not None:
             raise ValueError("No matching note in this project.")
         print("[]" if args.json else f"{clean(root)}   ·   0 local note(s)")
@@ -295,17 +386,24 @@ def run(args, entry):
     with Book() as book:
         rows = book.items(root, args.id)
         if cmd == "status":
-            items = [report(row) for row in rows]
+            items = [report(row, book.rechecks) for row in rows]
             if args.json:
                 print(json.dumps(items))
             else:
                 print(f"{clean(root)}   ·   {len(rows)} local note(s)")
-                for item in items:
-                    show(item)
-                if any(i["check"]["state"] == "pass" for i in items):
+                show_notes(rows, items)
+                if any(
+                    c and c["state"] == "pass" for i in items for c in (i["check"], i["local_check"])
+                ):
                     print("\nPASS means one test passed. Review its assertions and the watched files.")
+                if any((i["local_check"] or i["check"])["state"] == "stale" for i in items):
+                    print(
+                        "If only the implementation changed, run contextpins recheck ID to review the test."
+                    )
             return 0
         row = rows[0]
+        if cmd == "recheck":
+            return _recheck(book, root, row)
         if cmd == "send":
             if row["state"] != "draft":
                 show(report(row))
@@ -317,7 +415,8 @@ def run(args, entry):
             print("This clears duplicate protection. A later test could create a new receipt.")
         if retained:
             print(
-                "Could not safely remove the receipt. Inspect .contextpins manually.", file=sys.stderr
+                "Could not remove a receipt safely. Inspect .contextpins and local rechecks manually.",
+                file=sys.stderr,
             )
             return 2
         return 0

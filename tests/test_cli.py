@@ -69,6 +69,29 @@ class Commands(unittest.TestCase):
         self.assertFalse(self.state.exists())
         self.assertFalse(list(self.home.iterdir()))
 
+    def test_return_to_parallel_jobs_with_identical_notes(self):
+        labels = ["invoices", "exports"]
+        rows = []
+        with Book(self.state) as book:
+            for label in labels:
+                target = replace(
+                    self.target,
+                    socket="0000000000000000-000000000001-" + label + ".sock",
+                    turn=str(uuid4()),
+                )
+                row, _ = book.create(self.root, target, "Keep old CSV", self.pin)
+                rows.append(row)
+            deliver(book, rows[1], ENTRY, Fake(target))
+        lines = self.invoke("status").splitlines()
+        start = next(i for i, line in enumerate(lines) if line.startswith("Note ID"))
+        self.assertIn("Local recheck", lines[start])
+        self.assertEqual(lines[start + 1].split()[1:], ["[exports]", "accepted", "OPEN", "—"])
+        self.assertEqual(lines[start + 2].split()[1:], ["[invoices]", "draft", "—", "—"])
+        for label, row in zip(labels, rows):
+            output = self.invoke("status", row["id"][:8])
+            self.assertIn("[" + label + "]", output)
+            self.assertNotIn("Note ID", output)
+
     def test_repeatable_install_does_not_overwrite(self):
         one, two = self.temp / "my tools", self.temp / "elsewhere"
         result = self.invoke("install", str(one))

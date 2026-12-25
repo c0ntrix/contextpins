@@ -11,7 +11,7 @@ from lab.runtime import wait_until
 from lab.scenarios import CASES
 from lab.shared import shared, single_target
 
-from .cli import show
+from .cli import _recheck, show
 from .evidence import make_pin
 from .install import install
 from .notes import Book, compose, deliver, recorder, report
@@ -153,14 +153,36 @@ def demo(entry, name, auto, mode):
                     if name == "import"
                     else "    The sample missed nested .scratch directories."
                 )
-            if mode == "pass" and (
-                auto or input("\nEnter to change a watched file  ·  q to finish  › ").strip() == ""
-            ):
-                with (work / "subject.py").open("a", encoding="utf-8") as file:
-                    file.write("\n# Subsequent edit\n")
+            action = ""
+            if mode == "pass" and not auto:
+                action = input(
+                    "\nEnter to change a watched file  ·  r to break the addition and recheck  ·  q to finish  › "
+                ).strip()
+            if mode == "pass" and action in ("", "r"):
+                source = work / "subject.py"
+                if action == "r":
+                    regression = case.solution(False)
+                    if name == "import":
+                        regression = case.solution(True).replace(" * 100))", " * 10))")
+                    source.write_text(regression, encoding="utf-8")
+                    if case.holdouts(source.read_bytes()) != (True, False):
+                        raise RuntimeError("The demo did not isolate the intended regression.")
+                    print("    Made a second edit that breaks the added behavior.")
+                else:
+                    with source.open("a", encoding="utf-8") as file:
+                        file.write("\n# Subsequent edit\n")
                 changed = report(stored)["check"]
                 if changed["state"] != "stale":
                     raise RuntimeError("The edited source was not detected.")
                 print("    STALE   subject.py changed. Rerun the named test.")
+                if action == "r":
+                    print(f"\n4   Outside Codex   /   contextpins recheck {stored['id'][:8]}")
+                    _recheck(reopened, work, stored)
+                    result = report(stored, reopened.rechecks)
+                    if result["local_check"]:
+                        if result["check"] != changed or result["local_check"]["state"] != "fail":
+                            raise RuntimeError("Unexpected local recheck result.")
+                        print("    Original recording   STALE   ·   Local recheck   FAIL")
+                        print("    The independent check for the original goal still passed.")
     print("\nDemo removed its temporary project and notes.")
     return 0

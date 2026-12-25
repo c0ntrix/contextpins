@@ -71,6 +71,7 @@ class Book:
     def __init__(self, path=None):
         path = private_dir(path or home()) / "notes.sqlite3"
         self.directory = path.parent
+        self.rechecks = self.directory / "rechecks"
         if path.is_symlink():
             raise ValueError("Refusing a linked notes database.")
         if path.exists():
@@ -183,10 +184,11 @@ class Book:
             if not changed:
                 raise ValueError("Only an unsent local note can be withdrawn.")
             if purge and row["state"] in ("unknown", "accepted", "manual"):
-                try:
-                    evidence.remove_receipt(root, row["id"])
-                except (ValueError, OSError, RecursionError):
-                    retained = True
+                for storage in (None, self.rechecks):
+                    try:
+                        evidence.remove_receipt(root, row["id"], storage=storage)
+                    except (ValueError, OSError, RecursionError):
+                        retained = True
         return retained
 
 
@@ -289,16 +291,26 @@ def _attempt(book, row, entry, connect):
     return book.items(root, uid)[0]
 
 
-def report(row):
+def report(row, rechecks=None):
     if not _belongs(row, Path(row["root"])):
         raise ValueError("The original project directory changed.")
     pin = row["pin"]
     binding = row["binding"] or {}
     check = dict(state="open", detail="No test recorded.", test=pin["test"], watches=pin["watches"])
+    local_check = None
     if row["state"] in ("accepted", "unknown", "manual"):
         check = evidence.inspect_receipt(
             Path(row["root"]), row["id"], pin, binding.get("thread"), row["attempted"] or row["created"]
         )
+        if rechecks is not None:
+            local_check = evidence.inspect_receipt(
+                Path(row["root"]),
+                row["id"],
+                pin,
+                None,
+                row["attempted"] or row["created"],
+                storage=rechecks,
+            )
     return dict(
         id=row["id"],
         note=row["text"],
@@ -307,6 +319,7 @@ def report(row):
         thread=binding.get("thread"),
         turn=binding.get("turn"),
         check=check,
+        local_check=local_check,
         selection="pinned" if pin["test"] and check.get("test") == pin["test"] else "unpinned",
         pinned_test=pin["test"],
         pinned_watches=sorted(set(pin["watches"]).union(pin.get("fixtures", {})))

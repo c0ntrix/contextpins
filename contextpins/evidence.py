@@ -20,6 +20,7 @@ import time
 import unittest
 import warnings
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 from uuid import UUID, uuid4
@@ -38,7 +39,15 @@ _OUTCOMES = (
     "test_drift",
     "no_fixture",
 )
-_UNFINISHED = ("pending", "thread", "edited", "fixture_edited", "missing_file", "bad_input")
+_UNFINISHED = (
+    "pending",
+    "thread",
+    "edited",
+    "fixture_edited",
+    "missing_file",
+    "bad_input",
+    "superseded",
+)
 # The installation path can be a directory or a zipapp. No project data
 # enters the program text. -I excludes the working directory on startup.
 _WORKER = """
@@ -51,6 +60,7 @@ os.write(int(sys.argv[3]), outcome.encode('ascii'))
 _RESULTS = {
     "open": ("open", "No test recorded."),
     "pending": ("error", "No final result. The run may be in progress or interrupted."),
+    "superseded": ("stale", "The original recording changed before launch. No local test ran."),
     "pass": ("pass", "One named test passed."),
     "no_fixture": (
         "open",
@@ -389,9 +399,12 @@ def _private(path, directory=False):
     return info.st_size
 
 
-def _initialize(folder, marker):
+def initialize_receipts(folder):
     # The marker cannot itself coordinate two first writers until it exists.
     # Serialize only setup, without adopting an existing unmarked directory.
+    marker = folder / ".gitignore"
+    if marker.is_file() and _private(marker) == len(_MARKER):
+        return  # _receipt still validates directory ownership and marker contents.
     fd = os.open(folder.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
@@ -412,12 +425,16 @@ def _unique_keys(pairs):
     return data
 
 
-def _validate_receipt(data, uid):
+def _validate_receipt(data, uid, *, local=False):
     """Validate ownership and structure before reading, replacing or deleting a record."""
     if not isinstance(data, dict) or data.get("contextpins_v1") != uid:
         raise ValueError("Unrecognized receipt.")
     fields = {"contextpins_v1", "thread", "at", "test", "watches", "result"}
     error = "Damaged or unfamiliar receipt. Inspect .contextpins manually."
+    if local:
+        fields.add("local_recheck")
+        if data.get("local_recheck") is not True or data.get("thread") is not None:
+            raise ValueError("Expected a separate local recheck.")
     if not fields.issubset(data):
         raise ValueError(error)
     result, names, when = data["result"], data["watches"], data["at"]
@@ -457,15 +474,15 @@ def _validate_receipt(data, uid):
 
 
 @contextmanager
-def _receipt(root, note_id, create=False):
+def _receipt(root, note_id, create=False, *, storage=None):
     """Lock briefly for publication or removal. Never hold a lock across a test."""
     _uuid(note_id, 4)
     if root.is_symlink() or not root.is_dir():
         raise ValueError("Expected a project directory.")
-    folder = root / ".contextpins"
+    folder = storage if storage is not None else root / ".contextpins"
     marker = folder / ".gitignore"
-    if create:
-        _initialize(folder, marker)
+    if create and storage is None:
+        initialize_receipts(folder)
     try:
         _private(folder, directory=True)
     except FileNotFoundError:
@@ -489,7 +506,7 @@ def _receipt(root, note_id, create=False):
                 raise ValueError("Oversized receipt.")
             try:
                 data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_keys)
-                _validate_receipt(data, note_id)
+                _validate_receipt(data, note_id, local=storage is not None)
             except RecursionError:
                 raise ValueError("Malformed receipt.") from None
         yield path, data
@@ -509,10 +526,27 @@ def _write(path, data):
             temp.unlink(missing_ok=True)
 
 
-def remove_receipt(root: Path, note_id: str) -> None:
-    with _receipt(root, note_id) as (path, data):
+def remove_receipt(root: Path, note_id: str, *, storage=None) -> None:
+    with _receipt(root, note_id, storage=storage) as (path, data):
         if data is not None:
             path.unlink()
+
+
+@contextmanager
+def reserve_recheck(root, note_id):
+    """Prevent overlapping local runs on the same recorded test without a lock file."""
+    with _receipt(root, note_id) as (path, data):
+        if not data:
+            raise ValueError("The original recording is unavailable.")
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("A local recheck is already running for this recording.") from None
+        yield
+    finally:
+        os.close(fd)
 
 
 def _drift(root, module, watches, hashes, changed=None):
@@ -530,6 +564,15 @@ def _drift(root, module, watches, hashes, changed=None):
     return result
 
 
+@dataclass(frozen=True)
+class Recheck:
+    storage: Path
+    pin: dict
+    original: dict
+    reviewed: dict
+    previous: Optional[dict]
+
+
 def record(
     root: Path,
     note_id: str,
@@ -539,8 +582,10 @@ def record(
     expected_thread: Optional[str] = None,
     expected_sha256: Optional[str] = None,
     expected_fixtures: Optional[dict] = None,
+    recheck: Optional[Recheck] = None,
 ) -> dict:
     """Run one test and write only the outcome, identity and content fingerprints."""
+    storage = recheck.storage if recheck is not None else None
     module = _module(test)
     if not watches:
         raise ValueError("Watch at least one implementation file.")
@@ -550,7 +595,9 @@ def record(
         not isinstance(expected_sha256, str) or not re.fullmatch("[0-9a-f]{64}", expected_sha256)
     ):
         raise ValueError("Expected a lowercase SHA-256 test fingerprint.")
-    thread = os.environ.get("CODEX_THREAD_ID")
+    # A user-requested local recheck lives outside the project. It has no
+    # Codex origin even if this terminal happens to inherit a thread ID.
+    thread = os.environ.get("CODEX_THREAD_ID") if storage is None else None
     if thread is not None:
         try:
             _uuid(thread)
@@ -566,10 +613,14 @@ def record(
     if not set(names).difference(fixtures):
         raise ValueError("Watch the implementation separately from the input.")
     data = dict(contextpins_v1=note_id, thread=thread, at=at, test=test, watches=names)
+    if storage is not None:
+        data["local_recheck"] = True
     if fixtures:
         data["fixture_checks"] = sorted(fixtures)
     pending = dict(data, result="pending", run=str(uuid4()))
-    with _receipt(root, note_id, create=True) as (path, _):
+    with _receipt(root, note_id, create=True, storage=storage) as (path, prior):
+        if recheck and prior != recheck.previous:
+            raise ValueError("A local recheck changed during review. No test ran.")
         _write(path, pending)
     problem = None
     changed = []
@@ -581,21 +632,31 @@ def record(
             pin = make_pin(root, test, names)
             if expected_sha256 is not None and pin["test_sha256"] != expected_sha256:
                 result = "edited"
-            elif any(_digest(root, n) != digest for n, digest in fixtures.items()):
-                result = "fixture_edited"
             else:
                 hashes = {
                     module: pin["test_sha256"],
                     **{n: fixtures.get(n) or _digest(root, n) for n in names},
                 }
-                result = _run(root, test, names, hashes[module], fixtures)
-                result = _drift(root, module, names, hashes, changed) or result
-                data["hashes"] = hashes
+                if recheck:
+                    with _receipt(root, note_id) as (_, original):
+                        superseded = original != recheck.original
+                if recheck and superseded:
+                    result = "superseded"
+                elif any(_digest(root, n) != digest for n, digest in fixtures.items()):
+                    result = "fixture_edited"
+                elif recheck and any(hashes[n] != h for n, h in recheck.reviewed.items()):
+                    hashes.update(recheck.reviewed)
+                    result = "watch_drift"
+                else:
+                    result = _run(root, test, names, hashes[module], fixtures)
+                if result not in _UNFINISHED:
+                    result = _drift(root, module, names, hashes, changed) or result
+                    data["hashes"] = hashes
     except FileNotFoundError:
         result = "missing_file"
     except ValueError as exc:
         result, problem = "bad_input", exc
-    with _receipt(root, note_id) as (path, current):
+    with _receipt(root, note_id, storage=storage) as (path, current):
         if current != pending:
             raise ValueError("This run was superseded or removed.")
         _write(path, dict(data, result=result))
@@ -605,18 +666,20 @@ def record(
 
 
 def inspect_receipt(
-    root: Path, note_id: str, pin: dict, thread: Optional[str], not_before: float
-) -> dict:
+    root: Path, note_id: str, pin: dict, thread: Optional[str], not_before: float, *, storage=None
+) -> Optional[dict]:
     """Read and revalidate without importing project code or creating files."""
     try:
         for _ in range(2):
-            with _receipt(root, note_id) as (_, data):
+            with _receipt(root, note_id, storage=storage) as (_, data):
                 if data is None:
+                    if storage is not None:
+                        return None
                     return _report("open", pin["test"], pin["watches"])
             report = _inspect_snapshot(root, data, pin, thread, not_before)
             # Hashing can take longer than a rerun. Do not return an obsolete
             # result or block writers while reading project files.
-            with _receipt(root, note_id) as (_, current):
+            with _receipt(root, note_id, storage=storage) as (_, current):
                 if data == current:
                     return report
         return _report("changing", pin["test"], pin["watches"])
@@ -652,3 +715,36 @@ def _inspect_snapshot(root, data, pin, thread, not_before):
                 if fixtures and data.get("fixture_checks") != sorted(fixtures):
                     result = "no_fixture"
     return _report(result, test, names, at, changed)
+
+
+def recheck_plan(root, note_id, pin, thread, not_before, storage):
+    """Recover a specific test and files, never a command or code from a receipt."""
+    with _receipt(root, note_id) as (_, data):
+        if not data or data["result"] not in ("pass", "fail", "skipped", "error", "no_fixture"):
+            raise ValueError("No completed test to recheck. Review the original task.")
+    previous = _inspect_snapshot(root, data, pin, thread, not_before)
+    if previous["state"] == "invalid" or data["at"] < not_before:
+        raise ValueError("The recorded check does not match the note.")
+    fixtures = pin.get("fixtures", {})
+    test = data["test"]
+    if data.get("fixture_checks", []) != sorted(fixtures):
+        raise ValueError("The recorded input selection differs from the original note.")
+    sources = sorted(set(data["watches"]).difference(fixtures))
+    current = make_pin(root, test, sources, list(fixtures))
+    if current["test_sha256"] != data["hashes"][_module(test)] or (
+        pin["test"] and current["test_sha256"] != pin["test_sha256"]
+    ):
+        raise ValueError("Test file changed. Review the test before recording a new result.")
+    if current["fixtures"] != fixtures or any(
+        data["hashes"][n] != digest for n, digest in fixtures.items()
+    ):
+        raise ValueError("A pinned input changed. Restore it or review a new note.")
+    check_definition(root, test)
+    contents = {name: _digest(root, name) for name in sources}
+    with _receipt(root, note_id, storage=storage) as (_, previous_local):
+        pass
+    with _receipt(root, note_id) as (_, latest):
+        if latest != data:
+            raise ValueError("The recording changed during review. No test ran.")
+    # Comparing this plan twice also catches edits during the confirmation prompt.
+    return Recheck(storage, current, data, contents, previous_local)
