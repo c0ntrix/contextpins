@@ -97,6 +97,9 @@ function run() {
         sheet.alert.runModal;
         return "null";
     }
+    if (data.headerBytes) {
+        sheet.alert.informativeText = "Check the selected chat. You can paste its full ID or link on the first line, then add your note below.";
+    }
     if (typeof data.revise === "string") {
         sheet.alert.informativeText = data.reason;
         sheet.note.string = data.revise;
@@ -109,7 +112,9 @@ function submit(sheet, data) {
         const idx = data.tasks.length > 1 ? Number(sheet.choice.indexOfSelectedItem) - 1 : 0;
         const text = ObjC.unwrap(sheet.note.string);
         const size = Number($(text).lengthOfBytesUsingEncoding($.NSUTF8StringEncoding));
-        if (idx >= 0 && text.trim() && size <= data.maxBytes) {
+        // Python verifies the address and the actual body before saving.
+        const extra = text.includes("\n") ? data.headerBytes || 0 : 0;
+        if (idx >= 0 && text.trim() && size <= data.maxBytes + extra) {
             return JSON.stringify({index: idx, text});
         }
         sheet.help.textColor = $.NSColor.systemOrangeColor;

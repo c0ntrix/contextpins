@@ -62,6 +62,9 @@ MAX_NOTE = 2048
 MAX_PENDING = 4
 CHAT_ID = r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"
 CHAT_LINK = "codex://threads/"
+# Allow a pasted /status row in addition to the 2 KiB note body.
+# Allow a padded /status row, frame and newline outside the note budget.
+CHAT_HEADER_BYTES = 256
 # The installed command and hook can be different versions. Keep the
 # 279-byte header budget shared with the first four releases.
 HINT = (
@@ -758,20 +761,35 @@ def _type_note(active, root=None, *, confirm_chat=False):
         if confirm_chat:
             print("Optional first line: this chat’s full ID or link.")
         print("Type or paste a note. Enter adds a line. Ctrl+D sends. Ctrl+C cancels.", flush=True)
-        if not confirm_chat:
-            return target, _draft(fd)
+        return target, _draft(fd, limit=MAX_NOTE + (CHAT_HEADER_BYTES if confirm_chat else 0))
 
-        # The picker may disappear just before launch if another turn ends.
-        # Never pass an intended recipient and its note to the remaining chat.
-        text = _draft(fd, limit=MAX_NOTE + len(CHAT_LINK) + 36 + 1)
-        first, _, body = text.lstrip(" \n").partition("\n")
-        ref = first.strip()
-        if ref.lower().startswith(CHAT_LINK) or re.fullmatch(CHAT_ID, ref, re.I):
-            _chat([target], ref)
-            if not body.strip():
-                raise ValueError("Add the note on the next line below the chat ID. Nothing sent.")
-            text = body
-        return target, text
+
+def _reference(line):
+    # /status displays the full ID in a padded "Session:" row.
+    row = line.strip().strip("│|").strip()
+    return re.sub(r"^Session:\s*", "", row, flags=re.IGNORECASE)
+
+
+def _for_selected_chat(target, text):
+    # A picker can disappear if another chat ends. An address confirms
+    # the selected chat. It must never silently select a different one.
+    first, _, body = text.lstrip().partition("\n")
+    ref = _reference(first)
+    # A row copied from /status can wrap or be cut short. Leave ordinary
+    # text like "Session: local time" and bare commit hashes alone.
+    labeled = ref != first.strip() and (not ref or re.match(r"[0-9a-f]{7,}", ref, re.I))
+    uuid_like = re.match(r"[0-9a-f]{7,}-[0-9a-f]{3,}(?:-|$)", ref, re.I)
+    if not (labeled or uuid_like or ref.lower().startswith("codex:/")):
+        return text
+    try:
+        _chat([target], ref)
+    except ValueError:
+        raise ValueError(
+            "The first line must match the selected chat’s full ID or link. Nothing sent."
+        ) from None
+    if not body.strip():
+        raise ValueError("Add the note on the next line below the chat ID. Nothing sent.")
+    return body
 
 
 def _chat(active, reference):
@@ -796,7 +814,7 @@ def _choose(active, fd):
     print("Choose a chat by number or paste its full ID or link. Enter alone cancels.", flush=True)
     index = _draft(fd, choosing=True).strip()
     if index and index not in choices:
-        return _chat(active, index)
+        return _chat(active, _reference(index))
     return choices.get(index)
 
 
@@ -816,7 +834,7 @@ def pin(args, panel=None):
         # Bind it once, before the person starts to write. Scripts need --to.
         if panel is None and not sys.stdin.isatty():
             raise ValueError("Piped notes require an exact task. Use --to TASK.")
-        active = [_chat(active, args.chat)]
+        active = [_chat(active, _reference(args.chat))]
     if args.to is not None:
         active = [r for r in active if r["code"] == args.to]
         if not active:
@@ -826,15 +844,15 @@ def pin(args, panel=None):
             "No active turn here. Check /hooks in Codex and run contextpins in the folder "
             "where the task started. Hooks must be enabled before the first prompt."
         )
+    confirm = args.to is None and args.chat is None
     if panel is not None:
-        result = panel.compose(root, active)
+        result = panel.compose(root, active, confirm_chat=confirm)
     elif sys.stdin.isatty():
         import termios
         from contextlib import redirect_stdout
 
         try:
             with redirect_stdout(_prompt_output()):
-                confirm = len(active) == 1 and args.to is None and args.chat is None
                 result = _type_note(active, root, confirm_chat=confirm)
         except termios.error:
             raise ValueError("The terminal stopped responding. Nothing sent.") from None
@@ -849,12 +867,13 @@ def pin(args, panel=None):
     while result is not None:
         target, text = result
         try:
-            code, expires = _save(root, target, text)
+            body = _for_selected_chat(target, text) if confirm else text
+            code, expires = _save(root, target, body)
         except DraftError as exc:
             if panel is None:
                 raise
             # The user must confirm again, with only the original target available.
-            result = panel.compose(root, [target], revise=text, reason=str(exc))
+            result = panel.compose(root, [target], confirm_chat=confirm, revise=text, reason=str(exc))
             continue
         except ValueError as exc:
             if panel is not None:

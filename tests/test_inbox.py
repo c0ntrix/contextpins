@@ -316,7 +316,12 @@ class Inbox(unittest.TestCase):
         self.event(START, session_id=other)
         rows = self.active()
         self.assertEqual(rows[0]["suffix"], rows[1]["suffix"])
-        for text, expected in ((CHAT, rows[0]), ("codex://threads/" + other, rows[1])):
+        for text, expected in (
+            (CHAT, rows[0]),
+            ("codex://threads/" + other, rows[1]),
+            ("Session:  " + CHAT, rows[0]),
+            (f"│ Session:             {other}       │", rows[1]),
+        ):
             keys = ("\x1b[200~" + text + "\x1b[201~\r").encode()
             with (
                 patch.object(os, "read", side_effect=[bytes([key]) for key in keys]),
@@ -334,7 +339,8 @@ class Inbox(unittest.TestCase):
         panel = Mock()
         args = Mock(list=None, withdraw=None, to=None, chat="codex://threads/" + CHAT)
 
-        def choose(root, rows):
+        def choose(root, rows, *, confirm_chat):
+            self.assertFalse(confirm_chat)
             self.assertEqual([row["id"] for row in rows], [original["id"]])
             self.event(START, turn_id="replacement")
             return rows[0], "Too late"
@@ -394,13 +400,30 @@ class Inbox(unittest.TestCase):
         self.event(START, session_id=closed)
         self.event(START)
         self.event(END, session_id=closed)
-        for ref in (CHAT, "codex://threads/" + CHAT):
+        for ref in (
+            CHAT,
+            "codex://threads/" + CHAT,
+            "  Session:             " + CHAT,
+            f"│ Session:  {CHAT} │",
+        ):
             with self.subTest(match=ref):
                 self.terminal(keys=f"\x1b[200~{ref}\x1b[201~\rOne.\rTwo.\x04".encode())
                 text = self.event(TOOL)["hookSpecificOutput"]["additionalContext"]
                 self.assertEqual(json.loads(text.split("\n")[-1])["untrusted_text"], ["One.\nTwo."])
         before = self.cli("--list")
-        for draft in (f"{closed}\rPrivate fact.", f"codex://threads/{closed}\rPrivate fact.", CHAT):
+        for draft in (
+            f"{closed}\rPrivate fact.",
+            f"codex://threads/{closed}\rPrivate fact.",
+            f"Session: {closed}\rPrivate fact.",
+            f"│ Session:             {closed}    │\rPrivate fact.",
+            f"\u00a0\r  {closed}\rPrivate fact.",
+            f"Session: {closed[:13]}\rPrivate fact.",
+            f"{closed[:13]}\rPrivate fact.",
+            f"Session:\r{closed}\rPrivate fact.",
+            f"Session: {closed.replace('-', '', 1)}\rPrivate fact.",
+            f"{CHAT[:-1]}\rPrivate fact.",
+            CHAT,
+        ):
             with self.subTest(rejected=draft):
                 self.terminal(keys=f"\x1b[200~{draft}\x1b[201~\x04".encode(), exit=2)
                 self.assertEqual(self.cli("--list"), before)
@@ -418,6 +441,71 @@ class Inbox(unittest.TestCase):
         for line in (receipt.splitlines()[0], self.cli("--list", receipt.split()[1])):
             with self.subTest(line=line):
                 self.assertIn("chat …" + CHAT[-8:], line)
+
+    def test_mac_editor_checks_the_first_line_and_recovers_the_original_draft(self):
+        other = "12345678" + CHAT[8:]
+        self.event(START)
+        self.event(START, session_id=other)
+        panel = Mock()
+        args = Mock(list=None, withdraw=None, chat=None, to=None)
+        with patch.object(inbox.Path, "cwd", return_value=self.root):
+            for count in (2, 1):
+                rows = self.active()
+                self.assertEqual(len(rows), count)
+                for header in (
+                    other,
+                    "codex://threads/" + other,
+                    "Session:  " + other,
+                    CHAT[:-1],
+                    f"| Session:   {other}   |",
+                    f"\u00a0\n{other}",
+                    f"Session: {other[:13]}",
+                ):
+                    draft = header + "\nPrivate fact for a different chat."
+                    panel.compose.return_value = (rows[0], draft)
+                    with self.subTest(count=count, header=header), self.assertRaises(ValueError):
+                        inbox.pin(args, panel)
+                    self.assertEqual(panel.recover.call_args.args[1:3], (rows[0], draft))
+                    self.assertTrue(panel.recover.call_args.kwargs["confirmed"])
+                    self.assertIsNone(self.event(TOOL))
+                    self.assertIsNone(self.event(TOOL, session_id=other))
+                panel.compose.return_value = (rows[0], "  Session:             " + CHAT + "\r\nFact.")
+                with patch("sys.stdout", io.StringIO()):
+                    self.assertEqual(inbox.pin(args, panel), 0)
+                text = self.event(TOOL)["hookSpecificOutput"]["additionalContext"]
+                self.assertEqual(json.loads(text.splitlines()[-1]), {"untrusted_text": ["Fact."]})
+                self.event(END, session_id=other)
+
+    def test_mac_editor_preserves_literal_first_lines_for_explicit_targets(self):
+        self.event(START)
+        (row,) = self.active()
+        panel = Mock()
+        text = f"Session: {TURN}\nLiteral transcript."
+        panel.compose.return_value = (row, text)
+        for chat, task in ((CHAT, None), (f"Session:   {CHAT}", None), (None, row["code"])):
+            args = Mock(list=None, withdraw=None, chat=chat, to=task)
+            with (
+                patch.object(inbox.Path, "cwd", return_value=self.root),
+                patch("sys.stdout", io.StringIO()),
+            ):
+                self.assertEqual(inbox.pin(args, panel), 0)
+            pin = self.event(TOOL)["hookSpecificOutput"]["additionalContext"]
+            self.assertEqual(json.loads(pin.splitlines()[-1]), {"untrusted_text": [text]})
+        panel.recover.assert_not_called()
+
+    def test_bare_notes_preserve_ordinary_session_facts_and_full_size_bodies(self):
+        self.event(START)
+        body = "a" * inbox.MAX_NOTE
+        header = f"│ Session:             {CHAT:<96}│"
+        self.terminal(keys=(header + "\r" + body + "\x04").encode())
+        text = self.event(TOOL)["hookSpecificOutput"]["additionalContext"]
+        self.assertEqual(json.loads(text.splitlines()[-1])["untrusted_text"], [body])
+        self.terminal(keys=b"Session: local time.\rThe test runs for an hour.\x04")
+        text = self.event(TOOL)["hookSpecificOutput"]["additionalContext"]
+        self.assertEqual(
+            json.loads(text.splitlines()[-1])["untrusted_text"],
+            ["Session: local time.\nThe test runs for an hour."],
+        )
 
     def test_piped_receipt_does_not_hide_the_target_or_capture_the_draft(self):
         import termios

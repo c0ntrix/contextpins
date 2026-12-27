@@ -38,10 +38,17 @@ def recover(root, target, text, reason, *, confirmed=True):
     _show(root, [target], draft=text, reason=reason, confirmed=confirmed)
 
 
-def compose(root, active, *, revise=None, reason=None):
-    from .inbox import MAX_NOTE
+def compose(root, active, *, confirm_chat=False, revise=None, reason=None):
+    from .inbox import CHAT_HEADER_BYTES, MAX_NOTE
 
-    reply = _show(root, active, maxBytes=MAX_NOTE, revise=revise, reason=reason)
+    reply = _show(
+        root,
+        active,
+        maxBytes=MAX_NOTE,
+        headerBytes=CHAT_HEADER_BYTES if confirm_chat else 0,
+        revise=revise,
+        reason=reason,
+    )
     try:
         answer = json.loads(reply)
         if answer is None:

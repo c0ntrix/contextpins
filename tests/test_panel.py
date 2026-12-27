@@ -18,13 +18,13 @@ ROWS = [
 
 
 class Panel(unittest.TestCase):
-    def answer(self, data, status=0):
+    def answer(self, data, status=0, **options):
         response = SimpleNamespace(returncode=status, stdout=json.dumps(data))
         with (
             patch.object(sys, "platform", "darwin"),
             patch.object(panel.subprocess, "run", return_value=response) as call,
         ):
-            result = panel.compose(PROJECT, ROWS)
+            result = panel.compose(PROJECT, ROWS, **options)
         return result, call.call_args
 
     def test_exact_choice_and_no_note_argument(self):
@@ -37,6 +37,15 @@ class Panel(unittest.TestCase):
         self.assertEqual(args[0][0], "/usr/bin/osascript")
         self.assertIn("b900daef", json.loads(kwargs["input"])["tasks"][1]["label"])
         self.assertEqual(kwargs["capture_output"], True)
+
+    def test_only_bare_window_allows_a_chat_header_above_the_note(self):
+        from contextpins.inbox import CHAT_HEADER_BYTES, MAX_NOTE
+
+        for confirm in (True, False):
+            _, (_, kwargs) = self.answer(None, confirm_chat=confirm)
+            spec = json.loads(kwargs["input"])
+            self.assertEqual(spec["headerBytes"], CHAT_HEADER_BYTES if confirm else 0)
+            self.assertEqual(spec["maxBytes"], MAX_NOTE)
 
     def test_cancel_or_missing_target_never_selects_another_turn(self):
         self.assertIsNone(self.answer(None)[0])
@@ -55,7 +64,7 @@ class Panel(unittest.TestCase):
             "const source = ObjC.unwrap($.NSString.alloc.initWithDataEncoding(raw, $.NSUTF8StringEncoding));"
             'const submit = new Function(source + "\\nreturn submit;")();'
             """
-            function check(buttons, choice, text, expected, message) {
+            function check(buttons, choice, text, expected, message, headerBytes) {
                 const sheet = {
                     alert: {get runModal() {
                         if (!buttons.length) throw Error("Unexpected dialog retry");
@@ -64,11 +73,14 @@ class Panel(unittest.TestCase):
                     choice: {indexOfSelectedItem: choice},
                     note: {string: $(text)}, help: {}
                 };
-                const result = submit(sheet, {tasks: [{}, {}], maxBytes: 4});
+                const result = submit(sheet, {tasks: [{}, {}], maxBytes: 4, headerBytes});
                 if (result !== JSON.stringify(expected)) throw Error(result);
                 if (message && !sheet.help.stringValue.includes(message)) throw Error(message);
             }
             check(["1000"], 2, "café".slice(1), {index: 1, text: "afé"});
+            check([1000], 1, "ID\\ncaf", {index: 0, text: "ID\\ncaf"}, "", 3);
+            check([1000, 1001], 1, "ID\\ncaf", null, "UTF-8");
+            check([1000, 1001], 1, "ééé", null, "UTF-8", 3);
             check([1001], 1, "note", null);
             check([1000, 1001], 0, "note", null, "Choose");
             check([1000, 1001], 2, "  ", null, "Write");
