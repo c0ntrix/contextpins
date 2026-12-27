@@ -160,6 +160,61 @@ class Evidence(unittest.TestCase):
             self.status(evidence.make_pin(self.root, None, ["other.py"]))["state"], "invalid"
         )
 
+    def test_added_watch_tracks_imported_dependency_through_recheck(self):
+        dependency = self.root / "dependency.py"
+        dependency.write_text("value = 1\n")
+        self.subject.write_text("from dependency import value\n")
+        watches = WATCH + [dependency.name]
+        result = evidence.record(self.root, self.note, TEST, watches)
+        self.assertEqual(result["state"], "pass")
+        self.assertEqual(self.status(), result)
+        legacy = self.pin.copy()
+        del legacy["fixtures"]
+        self.assertEqual(self.status(legacy), result)
+
+        dependency.write_text("value = 2\n")
+        stale = self.status()
+        self.assertEqual(stale["state"], "stale")
+        self.assertEqual(stale["changed_or_missing"], [dependency.name])
+        storage = self.root / "private"
+        evidence.initialize_receipts(storage)
+        plan = evidence.recheck_plan(self.root, self.note, self.pin, self.thread, 0, storage)
+        self.assertEqual(plan.pin["watches"], sorted(watches))
+        local = evidence.record(
+            self.root,
+            self.note,
+            TEST,
+            plan.pin["watches"],
+            expected_sha256=plan.pin["test_sha256"],
+            recheck=plan,
+        )
+        self.assertEqual(local["state"], "fail")
+        self.assertEqual(
+            evidence.inspect_receipt(self.root, self.note, self.pin, None, 0, storage=storage), local
+        )
+        self.assertEqual(self.status(), stale)
+
+    def test_extra_watch_cannot_replace_or_reclassify_pinned_files(self):
+        (self.root / "extra.py").touch()
+        (self.root / "fixed.txt").write_text("1")
+        self.example("Path('subject.py').read_bytes(); Path('fixed.txt').read_bytes()")
+        self.pin = evidence.make_pin(self.root, TEST, WATCH, ["fixed.txt"])
+        for sources, inputs, state in (
+            (WATCH, ["fixed.txt"], "pass"),
+            ([], ["fixed.txt"], "invalid"),
+            (WATCH, [], "invalid"),
+            ([], ["fixed.txt", *WATCH], "invalid"),
+            (WATCH + ["fixed.txt"], [], "open"),
+        ):
+            with self.subTest(sources=sources, inputs=inputs):
+                watches = sources + ["extra.py"]
+                recorded = evidence.make_pin(self.root, TEST, watches, inputs)
+                result = evidence.record(
+                    self.root, self.note, TEST, watches, expected_fixtures=recorded["fixtures"]
+                )
+                self.assertEqual(result["state"], "pass")
+                self.assertEqual(self.status()["state"], state)
+
     def test_non_success_outcomes(self):
         unpinned = evidence.make_pin(self.root, None, [])
         cases = [

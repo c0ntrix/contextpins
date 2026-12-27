@@ -232,6 +232,30 @@ class Commands(unittest.TestCase):
         self.assertFalse(list((self.root / ".contextpins").glob("*.json")))
         self.assertEqual(json.loads(self.invoke("status", "--json")), [])
 
+    def test_extra_watches_keep_the_pinned_group_and_flag_later_edits(self):
+        (self.root / "example.py").write_text(
+            "import unittest, codebase\nclass Test(unittest.TestCase):\n"
+            "    def test_old(self): self.assertEqual(codebase.data, 1)\n"
+        )
+        (self.root / "codebase.py").write_text("from amounts import data\n")
+        dependency = self.root / "amounts.py"
+        dependency.write_text("data = 1\n")
+        request = self.invoke("paste", "--test", "example.Test.test_old", "--watch", "codebase.py", "CSV")
+        self.assertIn("Append --watch", request)
+        args = shlex.split(request.splitlines()[-1])[3:]
+        self.invoke(*args, "--watch=amounts.py")
+        status = self.invoke("status")
+        self.assertIn("PASS ", status)
+        self.assertIn("Watched  codebase.py  (pinned)", status)
+        self.assertIn("Watched  amounts.py  (unpinned)", status)
+        self.assertNotIn("Missing watches", status)
+        dependency.write_text("data = 2\n")
+        self.assertIn("STALE ", self.invoke("status"))
+        self.invoke(*[a for a in args if not a.startswith("--watch")], "--watch=amounts.py", exit=1)
+        status = self.invoke("status")
+        self.assertIn("INVALID", status)
+        self.assertIn("Missing watches  codebase.py", status)
+
     def test_invalid_receipt_can_remove_local_text(self):
         self.invoke("paste", "keep this")
         (item,) = json.loads(self.invoke("status", "--json"))

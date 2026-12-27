@@ -63,11 +63,13 @@ def show(item, *, job="", digits=8):
         print("  Expected test  " + display_name(item["pinned_test"]))
     watches = [x for x in check.get("watches", []) if x not in item["fixtures"]]
     pinned_sources = [x for x in item["pinned_watches"] if x not in item["fixtures"]]
-    if watches:
-        pinned = pinned_sources == watches
-        print("  Watched  " + display_names(watches) + ("  (pinned)" if pinned else "  (unpinned)"))
-    if pinned_sources and pinned_sources != watches:
-        print("  Expected files  " + display_names(pinned_sources))
+    for pinned, label in ((True, "pinned"), (False, "unpinned")):
+        group = [x for x in watches if (x in pinned_sources) == pinned]
+        if group:
+            print("  Watched  " + display_names(group) + f"  ({label})")
+    missing = [x for x in pinned_sources if x not in watches]
+    if missing:
+        print("  Missing watches  " + display_names(missing))
     if check.get("at"):
         print("  Checked  " + stamp(check["at"]))
     if local:

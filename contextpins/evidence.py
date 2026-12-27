@@ -64,7 +64,7 @@ _RESULTS = {
     "pending": ("error", "No final result. The run may be in progress or interrupted."),
     "superseded": ("stale", "The original recording changed before launch. No local test ran."),
     "earlier": ("stale", "This local result belongs to an earlier or missing recording."),
-    "pass": ("pass", "One named test passed."),
+    "pass": ("pass", "One named test passed. Only the test file and listed files are tracked."),
     "no_fixture": (
         "open",
         "The test passed. Python did not report a read-open request for every pinned input. Check the actual files.",
@@ -795,14 +795,18 @@ def _inspect_snapshot(root, data, pin, thread, not_before):
     result = data["result"]
     changed = []
     fixtures = pin.get("fixtures", {})
-    pinned = sorted(set(pin["watches"]).union(fixtures))
+    # A recording may watch additional files. It cannot turn a source into
+    # a fixed input, since the worker excludes inputs from module checks.
+    required = set(pin["watches"]).union(fixtures)
+    checked = set(data.get("fixture_checks", ()))
+    sources = set(names).difference(fixtures)
     if thread is not None and thread != data["thread"]:
         result = "thread"
     elif at < not_before:
         result = "early"
-    elif (pin["test"] and test != pin["test"]) or (pin["watches"] and names != pinned):
+    elif (pin["test"] and test != pin["test"]) or not required.issubset(names):
         result = "wrong"
-    elif not set(fixtures).issubset(names) or not set(names).difference(fixtures):
+    elif not checked.issubset(fixtures) or not sources:
         result = "wrong"
     elif result not in _UNFINISHED:
         hashes = data["hashes"]
@@ -813,8 +817,8 @@ def _inspect_snapshot(root, data, pin, thread, not_before):
         else:
             result = _drift(root, module, names, hashes, changed) or result
             if result == "pass":
-                _separate_files(root, set(names).difference(fixtures), fixtures)
-                if fixtures and data.get("fixture_checks") != sorted(fixtures):
+                _separate_files(root, sources, fixtures)
+                if checked != set(fixtures):
                     result = "no_fixture"
     return _report(result, test, names, at, changed)
 
