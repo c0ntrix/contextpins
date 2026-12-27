@@ -3,15 +3,15 @@
 <p align="center"><strong>Give Codex a fact while it works.</strong></p>
 <p align="center"><a href="#install">Install</a> · <a href="#add-a-note">Add a note</a> · <a href="docs/example.md">Try it</a> · <a href="docs/how-it-works.md">How it works</a></p>
 
-**ContextPins is a local plugin for Codex CLI.** While a command runs, type `contextpins` in a second terminal and leave a note. Codex can get it with the next tool result, without interrupting the turn.
+**ContextPins adds a note to the current Codex CLI task.** While a command runs, type `contextpins` in a second terminal. The next tool result can carry your note to Codex without interrupting the turn.
 
-**Too late?** If Codex finishes while you type, nothing is sent. If you already submitted the note and no tool returns in time, it expires. Neither starts a follow-up.
+For example, while Codex runs your tests, you find yesterday’s results.
 
-In our [two-log example](docs/example.md), Codex saw an export finish at **14:02 UTC** and a backup start at **09:14 local**. We added one fact while it worked.
+> The previous run of the same suite on runner x1 took 403 seconds.
 
-> The backup server’s clock was five hours behind UTC.
+In our [example with synthetic logs](docs/example.md#one-fact-three-timings), Codex compared both runs in its original reply.
 
-Codex worked out that the backup started **12 minutes later** in its original reply.
+**A late note never starts a follow-up.** If the task ends while you type, nothing is sent. A submitted note expires if no tool returns in time.
 
 ## Install
 

@@ -97,7 +97,7 @@ We also tested the two Mac CLIs with both ContextPins and [Soft Landing](https:/
 
 In each case the final model input contained both messages once. The note gave no instruction to keep working. The scripted save included only the fields we supplied. A model choosing those fields could include your note. We checked the messages and local save in this test.
 
-In a separate read-only session with Codex CLI 0.178.0 and GPT-6.3 Astra, we used temporary session hooks and simulated usage. The model used the [clock offset](example.md), stopped after the first command and reported the second result as unknown. After a simulated reset and `Continue.`, it read the skill and ran the remaining status check. The first command ran once. This is one example of model behavior.
+In a separate read-only session with Codex CLI 0.178.0 and GPT-6.3 Astra, we used temporary session hooks and simulated usage. The model used the [clock offset](example.md#which-log-came-first), stopped after the first command and reported the second result as unknown. After a simulated reset and `Continue.`, it read the skill and ran the remaining status check. The first command ran once. This is one example of model behavior.
 
 ## When native controls work better
 

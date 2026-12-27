@@ -47,7 +47,7 @@ Check that the plugin is installed and enabled. The command should match the ins
 
 Reopen the same chat and use `/hooks`, or **Settings → Hooks** where available. Review only the [seven expected commands](https://github.com/c0ntrix/contextpins/blob/main/contextpins/hooks/hooks.json). Each runs `python3 -ISB "$PLUGIN_ROOT/inbox.py" hook` followed by the event name. A plugin listing alone does not confirm delivery. Until the user has reviewed the hooks, report that approval is pending.
 
-Start a task as usual. While Codex is running a command, open a second terminal in the exact task folder and run `contextpins`. [Try the two-log example](https://github.com/c0ntrix/contextpins/blob/main/docs/example.md).
+Start a task as usual. While Codex is running a command, open a second terminal in the exact task folder and run `contextpins`. [Try the two-log example](https://github.com/c0ntrix/contextpins/blob/main/docs/example.md#which-log-came-first).
 
 ## If the command doesn’t work
 
