@@ -4,18 +4,24 @@ ContextPins runs locally. The command writes a short note to a private inbox. A 
 
 ## Choose a turn
 
-Run the command from the folder where Codex started working. You can have several chats open. `contextpins --list` shows the task ID, the end of the session ID and when the turn started. If several chats are active, match the suffix to the Session ID in `/status` and choose a number. You can also use `contextpins --to TASK_ID`. A piped note always requires that eight-character task ID.
+Run the command from the folder where Codex started working. You can have several chats open. `contextpins --list` shows the task ID, the end of the session ID and when the turn started. If several chats are active, match the suffix to the Session ID in `/status` and choose a number.
 
-The terminal fixes the target before you type. The Mac window lists the tasks active when you open it. You can change the selection before you submit. Both recheck the selected task before saving. If the turn has ended or the folder has been replaced, the plugin refuses the note. The Mac window lets you copy an unsent draft.
+For another fact in the same turn, copy `contextpins --to TASK_ID` from your receipt. It refuses to open a different chat if that task has finished. The Mac window accepts `contextpins --window --to TASK_ID`. Piped input always requires the eight-character task ID. A bare `contextpins` starts a fresh selection each time. If just one chat is active, it selects that chat.
+
+The terminal fixes the target before you type. The Mac window lists the tasks active when you open it. You can change the selection before you submit. Both recheck the selected task before saving. If the turn has ended or the folder has been replaced, the plugin refuses the note. The Mac window lets you shorten a draft and confirm it again for the same task. If the task ends, you can copy the unsent draft.
+
+Choose a chat before pasting. Terminals with bracketed paste support keep the whole paste together. The command rejects an interrupted paste after 1.5 seconds of inactivity. It accepts ordinary spaces and the narrow spaces used in copied timestamps. Press **Ctrl+D** after the paste to submit. In older terminals that send text as keystrokes, avoid multiline pastes at the chat picker.
 
 | Status | Meaning |
 | --- | --- |
 | Waiting | The note can still be withdrawn with `contextpins --withdraw NOTE_ID`. |
 | Offered | The hook claimed the note for one attempt. A crash or interruption can still prevent Codex from seeing it. ContextPins never retries an uncertain handoff. |
-| Expired | The turn closed or the one-hour deadline passed before the handoff. |
+| Expired | The turn closed, its 24-hour registration ended or the note was waiting for an hour. |
 | Withdrawn | You cancelled the note before the hook claimed it. |
 
-The list includes every waiting note and the last 20 outcomes in this folder. You can have four waiting notes per turn, up to 2,048 UTF-8 bytes combined. Quoting unusual text may hit a separate 4,096-byte limit. Short facts work best.
+`contextpins --list` shows every waiting note and the 20 most recently submitted notes that have left the queue. Look up an older receipt with `contextpins --list NOTE_ID`. Each task allows four waiting notes totaling 2,048 UTF-8 bytes. Quoting unusual text can hit a separate 4,096-byte limit.
+
+**Changing direction?** Withdraw outdated notes before using Steer. It can keep the same turn open, including notes that are waiting or still being typed. Listing and withdrawing both require the original folder at its original path. Moving or replacing the folder won’t recall a submitted note.
 
 ## What Codex sees
 
@@ -28,7 +34,7 @@ Only write facts you would share with your model provider. Do not paste credenti
 
 ## What stays on disk
 
-The local file is `~/.local/state/contextpins/inbox.sqlite3`. Both the helper and Codex must use the same private state directory. Set `CONTEXTPINS_HOME` to an absolute path outside any checkout if you need another location. Use a directory you own with mode `700`.
+The local file is `~/.local/state/contextpins/inbox.sqlite3`. Different `CODEX_HOME` profiles under the same user share this inbox by default. To separate profiles, set `CONTEXTPINS_HOME` to a different absolute path outside any checkout for each profile. The command and its intended Codex process need the same setting. Use a directory you own with mode `700`.
 
 The first eligible model request creates the database, even if you never add a note. It holds opaque keys for the project, chat and turn, a short chat suffix, times, random codes and status. Waiting text is **unencrypted**. Claiming, withdrawing or expiring a note clears its text. Turn records age out two days after registration. Cleanup runs on the next successful local access. A closed laptop or an uninstalled plugin won't do scheduled cleanup. Local backups and other processes with your permissions can still see data.
 

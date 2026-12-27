@@ -9,6 +9,14 @@ The export uses UTC. The backup uses the clock on the wall at the facility. The 
 
 Codex has already started reading the logs when you remember that the wall clock is five hours behind UTC.
 
+## Try it on your next test run
+
+If you already know the previous run time, try this in a project you trust.
+
+> Time the usual test suite once. Report failures and elapsed time. If you have a baseline, include the difference.
+
+While it’s running, use `contextpins` in a second terminal in the same folder and add the actual baseline. Include the machine and date if they matter. If Codex finishes while you’re typing, the command refuses the late draft. You can try that part deliberately with a short test.
+
 ## Try it in a scratch folder
 
 [Install the plugin and command](../INSTALL.md) and review the hooks. Save this short file as `audit.py` in a new folder. The delay gives you time to enter the note.

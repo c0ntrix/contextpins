@@ -12,6 +12,8 @@ python3 -B -m unittest discover
 
 The offline tests use temporary state. Keep model access out of them. For the [installed-plugin check](docs/how-it-works.md#tested-versions), use a local Codex CLI in a disposable environment. Only use an account-backed model when you have permission to spend quota.
 
+For a new release, build the note command from the preceding public tag in a disposable directory. Record its SHA-256 in `PREVIOUS_COMMANDS` in [install.py](contextpins/install.py) after checking the source. Exercise `--update` with that helper, an edited copy and the separate full recorder. The default install must leave conflicting files alone.
+
 ## Working on delivery
 
 Keep the hook entry point in [inbox.py](contextpins/inbox.py) runnable with Python's isolated mode and standard library. The [plugin installer](contextpins/install.py) packages the note command directly from that inbox. The [full recorder](contextpins/cli.py) uses the same inbox. The [Mac window](contextpins/panel.py) reads its [AppKit code](contextpins/panel.js) from the source checkout or packaged executable.

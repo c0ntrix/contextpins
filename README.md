@@ -3,19 +3,19 @@
 <p align="center"><strong>Give Codex a fact while it works.</strong></p>
 <p align="center"><a href="#install">Install</a> · <a href="#add-a-note">Add a note</a> · <a href="docs/example.md">Try it</a> · <a href="docs/how-it-works.md">How it works</a></p>
 
-Remembered a detail after you hit Enter? **ContextPins is a local Codex CLI plugin.** While a command runs, type `contextpins` in a second terminal and leave a note. It can reach Codex with that command’s result, without interrupting the work or starting another turn.
+**ContextPins is a local plugin for Codex CLI.** While a command runs, type `contextpins` in a second terminal and leave a note. Codex can get it with the next tool result, without interrupting the turn.
 
-Say Codex is comparing two logs. The export finished at **14:02 UTC**. The backup started at **09:14 local**. While the command runs, you add one fact.
+**Too late?** If Codex finishes while you type, nothing is sent. If you already submitted the note and no tool returns in time, it expires. Neither starts a follow-up.
+
+In our [two-log example](docs/example.md), Codex saw an export finish at **14:02 UTC** and a backup start at **09:14 local**. We added one fact while it worked.
 
 > The backup server’s clock was five hours behind UTC.
 
-In our [live example](docs/example.md), Codex worked out that the backup started **12 minutes later** in its original reply.
-
-If Codex finishes first, the note expires. Use **Steer** for a change Codex needs now, or **Queue** for a follow-up.
+Codex worked out that the backup started **12 minutes later** in its original reply.
 
 ## Install
 
-**Beta for local Codex CLI on macOS and Linux.** You need Python 3.9+, Git and permission to run [local hooks](docs/how-it-works.md#why-these-hooks).
+**Beta for local Codex CLI on macOS and Linux.** You need Python 3.9+ with SQLite and Git. The [seven local hooks](docs/how-it-works.md#why-these-hooks) add time even when you don’t send notes. Offered notes can stay in chat history.
 
 Ask Codex in your usual chat.
 
@@ -29,8 +29,8 @@ Reopen the same chat and review the ContextPins commands in `/hooks`. Start your
 
 ## Add a note
 
-1. Open a second terminal in the folder where Codex started the task.
-2. Run `contextpins`. If several chats are active, pick one.
+1. Open a second terminal in the exact project folder where Codex started the task.
+2. Run `contextpins`. Check the chat shown. If several are active, pick one.
 3. Type or paste a fact. **Ctrl+D** sends it. **Ctrl+C** cancels.
 
 If the command isn’t on your PATH, use `"$HOME/.local/bin/contextpins"`. On a Mac, try `contextpins --window` or the experimental [project toolbar action](INSTALL.md#mac-project-action).
@@ -40,9 +40,11 @@ contextpins --list
 contextpins --withdraw NOTE_ID
 ```
 
-You can withdraw a **waiting** note. **Offered** means the hook picked it up. It can’t confirm that Codex used it.
+You can withdraw a **waiting** note. **Offered** means the hook picked it up. It can’t confirm that Codex used it. For another fact in the same turn, copy the `--to` command on your receipt.
 
 ## When to use it
+
+[Steer](https://learn.chatgpt.com/docs/prompting#steering-and-queuing) can add a fact while Codex works. Use ContextPins when the fact is only useful **for this turn** and you want to avoid sending a late prompt.
 
 | What you need | What to use |
 | --- | --- |
@@ -51,7 +53,7 @@ You can withdraw a **waiting** note. **Offered** means the hook picked it up. It
 | Start a separate follow-up after this turn | **Queue** |
 | Halt work immediately | **Stop** and check any running commands |
 
-The next [supported tool result](docs/how-it-works.md#why-these-hooks) can carry the note. Hosted web searches and a reply that’s already streaming can’t. Waiting notes expire when the turn ends or after an hour, whichever comes first.
+The next [supported tool result](docs/how-it-works.md#why-these-hooks) can carry the note. Hosted web searches and a reply that’s already streaming can’t. Notes wait up to one hour and expire when the [turn closes](docs/how-it-works.md#choose-a-turn). Withdraw obsolete facts before steering. Steer can keep the same turn open.
 
 Only add facts you’d share in the chat. [Codex receives them as developer context](docs/how-it-works.md#what-codex-sees) and can retain them in later turns.
 

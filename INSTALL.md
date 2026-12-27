@@ -6,14 +6,14 @@ Install the plugin and its small note command in the user's usual local Codex CL
 
 ## Manual setup
 
-You need Git, Python 3.9+ with SQLite and zlib, and a [current local Codex CLI](https://github.com/c0ntrix/contextpins/blob/main/docs/how-it-works.md#tested-versions) on macOS or Linux. Use an actual `python3` executable on the PATH that Codex hooks see. A shell alias alone won’t work. Work in a project folder below your home directory or in another checkout. The default inbox lives under your home directory, so don't use `$HOME` itself as the project.
+You need Git, Python 3.9+ with SQLite, and a [current local Codex CLI](https://github.com/c0ntrix/contextpins/blob/main/docs/how-it-works.md#tested-versions) on macOS or Linux. Use an actual `python3` executable on the PATH that Codex hooks see. A shell alias alone won’t work. Work in a project folder below your home directory or in another checkout. The default inbox lives under your home directory, so don't use `$HOME` itself as the project.
 
 ### 1. Check your environment
 
 ```sh
 git --version
 codex --version
-python3 -ISB -c 'import sqlite3, sys, zlib; sys.exit(0 if sys.version_info >= (3, 9) and sys.platform in ("darwin","linux") else "Use Python 3.9+ on macOS or Linux")'
+python3 -ISB -c 'import sqlite3, sys; sys.exit(0 if sys.version_info >= (3, 9) and sys.platform in ("darwin","linux") else "Use Python 3.9+ on macOS or Linux")'
 codex plugin marketplace list --json
 codex plugin list --json
 ```
@@ -66,24 +66,29 @@ Confirm the project and chat, type a fact and choose **Add note**. The project a
 
 ## Update or remove
 
-Wait for active work to finish. Check that the plugin is enabled and comes from the expected marketplace before updating. For the GitHub marketplace, run
+Wait for active work to finish. Check that the enabled plugin comes from the expected GitHub marketplace. To update both the plugin and the note command, run
 
 ```sh
-codex plugin marketplace upgrade contextpins
+codex plugin marketplace upgrade contextpins &&
+installedPath=$(codex plugin add contextpins@contextpins --json |
+  python3 -ISB -c 'import json, sys; print(json.load(sys.stdin)["installedPath"])') &&
+python3 -ISB "$installedPath/install.py" --update
 ```
 
-Repeat step 2 starting at `installedPath=`. Review changes in `/hooks` before using the update. A marketplace registered from a local folder follows that folder instead.
+Repeat [step 3](#3-verify-and-review). A marketplace registered from a local folder follows that folder instead. Refresh the folder first and start at `installedPath=`.
 
-If the command already exists and differs, identify it first. To try the new helper without touching the old one, use the same shell and the path from step 2.
+**What changes?** The plugin and the terminal command are separate installs. Only `--update` can move an older command. It checks the complete file against known releases without running it. It keeps the old command under `.contextpins-previous-…` in the same directory and prints the path. If an update stops halfway through, check the backup before retrying. An interrupted install can also leave a second hard link to the command. If the installer refuses to reuse it, keep both files and use the separate location below.
+
+**Already exists?** A modified command, an unrecognized build or the [full recorder](https://github.com/c0ntrix/contextpins/blob/main/docs/usage.md) needs a separate location. If other users can write to your bin directory, leave its permissions alone. To install alongside the existing command, use the same shell and the path from the previous step.
 
 ```sh
-stage=$(mktemp -d "$HOME/.local/bin/.contextpins.XXXXXX") &&
+stage=$(mktemp -d "$HOME/.contextpins.XXXXXX") &&
 python3 -ISB "$installedPath/install.py" "$stage" &&
 "$stage/contextpins" --version &&
 "$stage/contextpins" --list
 ```
 
-Keep the previous binary in a separate location before moving the verified command into its place. If you use the [full recorder](https://github.com/c0ntrix/contextpins/blob/main/docs/usage.md), you can keep both programs in separate directories. Do not replace an unrelated file.
+Use the full path printed by the installer. Keep it separate from other programs named `contextpins`.
 
 To uninstall, remove the plugin before the marketplace.
 
