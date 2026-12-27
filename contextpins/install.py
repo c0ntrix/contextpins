@@ -1,10 +1,13 @@
 """Build an offline executable reproducibly or install a standalone project skill."""
 
+import errno
 import hashlib
 import io
 import os
+import tempfile
 import zipfile
 from contextlib import ExitStack, suppress
+from pathlib import Path
 
 WHEEL = "websockets-15.0.1-py3-none-any.whl"
 EXPECTED = "f7a866fbc1e97b5c617ee4116daaa09b722101d4a3c170c787450ba409f9736f"
@@ -20,6 +23,7 @@ NOTICES = (
 
 def files(source):
     yield "LICENSE", (source / "LICENSE").read_bytes()
+    yield "contextpins/panel.js", (source / "contextpins/panel.js").read_bytes()
     for name in NOTICES:
         yield "vendor/" + name, (source / "vendor" / name).read_bytes()
     for path in sorted((source / "contextpins").glob("*.py")):
@@ -39,23 +43,68 @@ def files(source):
     yield "__main__.py", b"from contextpins.cli import main\nraise SystemExit(main())\n"
 
 
-def install(directory, entry):
+def _archive(entries):
+    tmp = io.BytesIO()
+    tmp.write(b"#!/usr/bin/env -S python3 -ISB\n")
+    with zipfile.ZipFile(tmp, "w") as archive:
+        for name, blob in entries:
+            info = zipfile.ZipInfo(name, (2026, 12, 25, 0, 0, 0))
+            info.external_attr = 0o644 << 16
+            archive.writestr(info, blob, compress_type=zipfile.ZIP_DEFLATED)
+    return tmp.getvalue()
+
+
+def _same_command(target, blob):
+    """Only reuse our exact executable, never follow or execute a conflicting file."""
+    import stat
+
+    try:
+        info = target.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+            return False
+        if not (info.st_mode & stat.S_IXUSR) or info.st_mode & 0o022 or info.st_size != len(blob):
+            return False
+        with os.fdopen(os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
+            return os.path.samestat(info, os.fstat(f.fileno())) and f.read(len(blob) + 1) == blob
+    except OSError:
+        return False
+
+
+def _publish(directory, blob, *, reuse=False):
+    """Make the complete executable visible at once, without replacing anything."""
     directory.mkdir(exist_ok=True, parents=True)
     target = directory / "contextpins"
-    tmp = io.BytesIO()
-    if zipfile.is_zipfile(entry):
-        tmp.write(entry.read_bytes())
-    else:
-        tmp.write(b"#!/usr/bin/env -S python3 -I\n")
-        with zipfile.ZipFile(tmp, "w") as archive:
-            for name, blob in files(entry.parent):
-                info = zipfile.ZipInfo(name, (2026, 12, 25, 0, 0, 0))
-                info.external_attr = 0o644 << 16
-                archive.writestr(info, blob, compress_type=zipfile.ZIP_DEFLATED)
-    with target.open("xb") as stream:
-        stream.write(tmp.getvalue())
+    with tempfile.NamedTemporaryFile(dir=directory, prefix=".contextpins-") as stream:
+        stream.write(blob)
+        stream.flush()
         os.fchmod(stream.fileno(), 0o755)
+        os.fsync(stream.fileno())
+        try:
+            os.link(stream.name, target)
+        except FileExistsError:
+            if reuse and _same_command(target, blob):
+                return target
+            raise FileExistsError(errno.EEXIST, "Already exists", str(target)) from None
     return target
+
+
+def install(directory, entry):
+    """Full checkout tool, including the optional recorder and lab demo."""
+    blob = entry.read_bytes() if zipfile.is_zipfile(entry) else _archive(files(entry.parent))
+    return _publish(directory, blob)
+
+
+def _plugin_files(source):
+    yield "LICENSE", (source / "LICENSE").read_bytes()
+    for name in ("__init__.py", "inbox.py", "panel.py", "panel.js"):
+        yield "contextpins/" + name, (source / name).read_bytes()
+    yield "__main__.py", b"from contextpins.inbox import main\nraise SystemExit(main())\n"
+
+
+def install_plugin_command(directory):
+    """Build the note command directly from the installed plugin, offline."""
+    source = Path(__file__).resolve().parent
+    return _publish(directory, _archive(_plugin_files(source)), reuse=True)
 
 
 def _undo_creation(path, original, data=None):
@@ -107,3 +156,33 @@ def install_skill(root, entry):
                     raise OSError(f"Incomplete write to {path}")
         undo.pop_all()
     return target
+
+
+def main():
+    import argparse
+    import shlex
+    import sys
+
+    parser = argparse.ArgumentParser(description="Install the local ContextPins note command.")
+    parser.add_argument("directory", nargs="?", type=Path, default=Path.home() / ".local/bin")
+    args = parser.parse_args()
+    if sys.version_info < (3, 9) or sys.platform not in ("darwin", "linux"):
+        parser.error("Use Python 3.9 or later on macOS or Linux.")
+    try:
+        import sqlite3  # noqa: F401
+        import zlib  # noqa: F401
+    except ImportError:
+        parser.error("Use a Python build with SQLite and zlib.")
+    try:
+        target = install_plugin_command(args.directory.expanduser().absolute())
+    except FileExistsError as exc:
+        parser.error(f"Already exists. Left untouched  {exc.filename!r}")
+    except OSError as exc:
+        parser.error(f"Could not install the command. {exc}")
+    print(f"ContextPins is ready at {target}")
+    print(f"In the task folder, run {shlex.quote(str(target))} --list")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

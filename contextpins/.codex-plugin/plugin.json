@@ -1,0 +1,17 @@
+{
+  "name": "contextpins",
+  "version": "0.2.0-beta.1",
+  "description": "Give a running Codex task a fact at its next tool result. Unused notes expire when the turn ends.",
+  "author": {
+    "name": "c0ntrix"
+  },
+  "hooks": "./hooks/hooks.json",
+  "interface": {
+    "displayName": "ContextPins",
+    "shortDescription": "Add a fact to a running task without sending a prompt",
+    "longDescription": "Run contextpins in your project to leave a note for the current turn. A synchronous hook offers it with the next supported tool result. Requires Python 3.9+ and local hook approval.",
+    "developerName": "c0ntrix",
+    "category": "Productivity",
+    "capabilities": []
+  }
+}

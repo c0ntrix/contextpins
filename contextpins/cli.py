@@ -8,7 +8,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from . import VERSION, evidence, session
+from . import VERSION, evidence, inbox, session
 from .evidence import display_name, display_names
 from .install import install, install_skill
 from .notes import STATES, Book, compose, deliver, home, project_key, report
@@ -106,7 +106,12 @@ def show_notes(rows, items, *, digits=8):
 
 def _parser():
     parser = argparse.ArgumentParser(
-        prog="contextpins", description="Add one requirement. Check it when you get back."
+        prog="contextpins",
+        description=(
+            "Leave a fact for a running Codex task. Run contextpins in a second terminal "
+            "in your task folder, or use contextpins --window on macOS."
+        ),
+        epilog="See active tasks and note status with contextpins --list.",
     )
     parser.add_argument("--version", action="version", version=VERSION)
     commands = parser.add_subparsers(dest="command")
@@ -283,7 +288,7 @@ def run(args, entry):
     cmd = args.command
     if cmd == "install":
         target = install(args.directory.expanduser().absolute(), entry)
-        print(f"Installed {clean(target)}\nTry the demo with {shlex.quote(clean(target))} demo")
+        print(f"Installed {clean(target)}\nIn the task folder, run {shlex.quote(clean(target))} --list")
         return 0
     if cmd == "install-skill":
         project = args.project.expanduser().resolve(strict=True) if args.project else root
@@ -432,11 +437,11 @@ def run(args, entry):
 
 
 def main():
+    argv = sys.argv[1:]
+    if not argv or argv[0] == "pin" or (argv[0].startswith("-") and argv[0] != "--help-all"):
+        return inbox.main(full=True)
     parser = _parser()
-    args = parser.parse_args()
-    if not args.command:
-        parser.print_help()
-        return 0
+    args = parser.parse_args(["--help"] if argv[0] == "--help-all" else argv)
     try:
         return run(args, Path(sys.argv[0]).resolve())
     except (KeyboardInterrupt, EOFError):

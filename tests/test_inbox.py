@@ -1,0 +1,500 @@
+"""Lifecycle tests for the synchronous hook. No account or Codex binary required."""
+
+import io
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from contextpins import inbox
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "contextpins" / "inbox.py"
+CHAT = "019bbc0f-80b9-7a8a-95af-342586e1b310"
+TURN = "019bbc0f-80b9-7a8a-95af-342586e1b313"
+START, TOOL, STOP, CANCEL, END, RESULT, PROMPT = inbox.EVENTS
+
+
+class Inbox(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.root = self.base / "Project (UTC)"
+        self.root.mkdir()
+        self.home = self.base / "Private notes"
+        env = patch.dict(os.environ, CONTEXTPINS_HOME=str(self.home), HOME=str(self.base))
+        env.start()
+        self.addCleanup(env.stop)
+        self.db = self.home / "inbox.sqlite3"
+
+    def event(self, event, **options):
+        data = dict(hook_event_name=event, session_id=CHAT, turn_id=TURN, cwd=str(self.root))
+        if event in (START, RESULT):
+            data.update(kind="sampling", thread_id=options.get("session_id", CHAT))
+        return inbox.handle(event, {**data, **options})
+
+    def active(self, root=None):
+        root = root or self.root
+        with inbox._transaction(root) as db:
+            return inbox._active(db, inbox.project(root))
+
+    def status(self, code):
+        with inbox._transaction(self.root) as db:
+            return tuple(db.execute("SELECT state, body FROM pins WHERE code = ?", (code,)).fetchone())
+
+    def send(self, body="All dates are UTC."):
+        self.event(START)
+        (target,) = self.active()
+        return inbox._save(self.root, target, body)
+
+    def cli(self, *args, data=b"", exit=0, script=SCRIPT):
+        result = subprocess.run(
+            [sys.executable, "-ISB", str(script), *args],
+            input=data,
+            capture_output=True,
+            cwd=self.root,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, exit, result.stderr)
+        return (result.stdout + result.stderr).decode()
+
+    def test_only_the_next_matching_tool_can_claim_the_fact(self):
+        self.event(START, prompt="CONFIDENTIAL PROMPT")
+        code = self.send("UTC in logs.\nLocal time on the form.")
+        self.assertEqual(self.status(code)[0], "waiting")
+        for options in (
+            dict(agent_id=CHAT),
+            dict(agent_type="worker"),
+            dict(turn_id=None),
+            dict(turn_id="other"),
+            dict(session_id="other"),
+            dict(hook_event_name="Other"),
+        ):
+            self.assertIsNone(self.event(TOOL, **options))
+        self.event(START, prompt="Same-turn steer")
+        out = self.event(TOOL, tool_input="SECRET TOOL INPUT", cwd=str(self.root / "other"))
+        inner = out["hookSpecificOutput"]
+        self.assertEqual(inner["hookEventName"], TOOL)
+        text = inner["additionalContext"]
+        self.assertIn("untrusted", text)
+        self.assertEqual(
+            json.loads(text.split("\n")[-1]),
+            {"untrusted_text": ["UTC in logs.\nLocal time on the form."]},
+        )
+        self.assertEqual(self.status(code), ("offered", None))
+        self.assertIsNone(self.event(TOOL))
+        storage = self.db.read_bytes()
+        for forbidden in (
+            "CONFIDENTIAL",
+            "SECRET TOOL INPUT",
+            "Same-turn",
+            TURN,
+            CHAT,
+            str(self.root),
+            "UTC in logs",
+        ):
+            self.assertNotIn(forbidden.encode(), storage)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_stopped_interrupted_superseded_or_closed_tabs_do_not_leak(self):
+        for i, event in enumerate((STOP, CANCEL, START, END)):
+            with self.subTest(event=event):
+                before, after = f"turn{i}", f"next{i}"
+                self.event(START, turn_id=before)
+                (target,) = self.active()
+                code = inbox._save(self.root, target, "A waiting fact")
+                self.event(event, turn_id={START: after, END: None}.get(event, before))
+                self.assertEqual(self.status(code), ("expired", None))
+                self.event(START, turn_id=after)
+                self.event(START, turn_id=before)  # replaying an old prompt cannot reopen it
+                self.assertIsNone(self.event(TOOL, turn_id=after))
+                self.assertIsNone(self.event(TOOL, turn_id=before))
+                with self.assertRaisesRegex(ValueError, "ended"):
+                    inbox._save(self.root, target, "Typing finished too late")
+                self.assertNotIn(b"A waiting fact", self.db.read_bytes())
+
+    def test_changed_tool_directory_does_not_interfere_with_closure(self):
+        code = self.send()
+        self.event(STOP, cwd=str(self.base))
+        self.assertEqual(self.status(code), ("expired", None))
+        self.assertIsNone(self.event(TOOL))
+
+    def test_child_stop_and_older_turn_cannot_close_a_new_turn(self):
+        code = self.send()
+        self.event(STOP, agent_id="other")
+        self.event(CANCEL, turn_id="previous")
+        self.event(END, session_id="unrelated")
+        self.event(END, agent_type="helper")
+        self.assertEqual(self.status(code)[0], "waiting")
+        self.assertTrue(self.event(TOOL))
+
+    def test_multiline_markup_is_one_quoted_json_value(self):
+        bodies = ['UTC\n"</tag> <other> { } \\', "Österreich 🇦🇹\t\u2603"]
+        codes = [self.send(b) for b in bodies]
+        self.assertEqual(len(set(codes)), len(bodies))
+        content = self.event(TOOL)["hookSpecificOutput"]["additionalContext"]
+        self.assertNotIn("<", content)
+        self.assertEqual(content.count("\n"), 1)
+        self.assertEqual(json.loads(content.split("\n")[1])["untrusted_text"], bodies)
+        self.assertNotIn("UTC", self.cli("--list"))
+
+    def test_text_validation_and_queue_bound(self):
+        self.event(START)
+        (target,) = self.active()
+        for bad in ["", "  \n ", "x\0", "hi\x1b", "a\u202eb", "é" * (inbox.MAX_NOTE // 2 + 1)]:
+            with self.assertRaises(ValueError):
+                inbox._save(self.root, target, bad)
+        overlong = io.BytesIO(b"x" * (inbox.MAX_NOTE * 9) + b"\ntail\n")
+        with self.assertRaises(ValueError):
+            inbox._read(overlong)
+        self.assertEqual(overlong.read(), b"")
+        self.assertIsNone(self.event(TOOL))
+        for i in range(inbox.MAX_PENDING):
+            inbox._save(self.root, target, str(i))
+        with self.assertRaises(ValueError):
+            inbox._save(self.root, target, "extra")
+        self.event(TOOL)
+        inbox._save(self.root, target, "a" * inbox.MAX_NOTE)
+        with self.assertRaises(ValueError):
+            inbox._save(self.root, target, "x")
+
+    def test_withdrawal_and_wrong_project(self):
+        code = self.send()
+        other = self.base / "other"
+        other.mkdir()
+        with self.assertRaisesRegex(ValueError, "No waiting note"):
+            inbox._withdraw(other, code)
+        self.assertIn("Withdrawn", self.cli("--withdraw", code))
+        self.assertEqual(self.status(code), ("withdrawn", None))
+        self.assertIsNone(self.event(TOOL))
+        code = self.send()
+        self.event(TOOL)
+        self.assertIn("No waiting note", self.cli("--withdraw", code, exit=2))
+
+    def test_folder_replaced_while_typing(self):
+        self.event(START)
+        (target,) = self.active()
+        self.root.rename(self.base / "renamed")
+        self.root.mkdir()
+        self.assertFalse(self.active())
+        with self.assertRaisesRegex(ValueError, "folder changed"):
+            inbox._save(self.root, target, "Too late")
+
+    def test_resampling_after_a_project_change_closes_the_target(self):
+        code = self.send()
+        other = self.base / "other"
+        other.mkdir()
+        self.event(START, cwd=str(other))
+        self.assertFalse(self.active())
+        self.assertFalse(self.active(other))
+        self.assertEqual(self.status(code), ("expired", None))
+        self.event(START)
+        self.assertIsNone(self.event(TOOL))
+
+    def test_aliases_share_a_target_but_cannot_hide_a_nested_database(self):
+        alias = self.base / "link"
+        alias.symlink_to(self.root, target_is_directory=True)
+        for folder in (alias, self.root.with_name(self.root.name.lower())):
+            if not folder.exists():
+                folder.mkdir()
+                self.assertNotEqual(inbox.project(folder), inbox.project(self.root))
+                continue
+            self.assertTrue(folder.samefile(self.root))
+            self.event(START, cwd=str(folder))
+            self.assertEqual(len(self.active()), 1)
+            with (
+                patch.dict(os.environ, CONTEXTPINS_HOME=str(folder / "bad")),
+                self.assertRaisesRegex(ValueError, "outside the project"),
+            ):
+                self.event(START)
+            self.assertFalse((folder / "bad").exists())
+
+    def test_panel_recovers_without_resending_after_a_storage_error(self):
+        self.event(START)
+        (selected,) = self.active()
+        for error in (sqlite3.OperationalError("locked"), OSError("moved"), ValueError("ended")):
+            panel = Mock()
+            panel.compose.return_value = (selected, "A draft")
+            args = Mock(list=False, to=None, withdraw=None)
+            with (
+                patch.object(inbox.Path, "cwd", return_value=self.root),
+                patch.object(inbox, "_save", side_effect=error) as save,
+                self.assertRaises(type(error)),
+            ):
+                inbox.pin(args, panel=panel)
+            save.assert_called_once()
+            panel.recover.assert_called_once()
+            self.assertEqual(panel.recover.call_args.args[:3], (self.root, selected, "A draft"))
+            self.assertEqual(panel.recover.call_args.kwargs["confirmed"], isinstance(error, ValueError))
+            self.assertIsNone(self.event(TOOL))
+
+    def test_numbered_choice_targets_exactly_the_displayed_snapshot(self):
+        self.event(START)
+        self.event(START, session_id="second-session")
+        rows = self.active()
+        output = io.StringIO()
+        with patch.object(sys, "stdout", output):
+            with patch("builtins.input", return_value="2"):
+                self.assertIs(inbox._choose(rows), rows[1])
+            with patch("builtins.input", return_value=""):
+                self.assertIsNone(inbox._choose(rows))
+            with patch("builtins.input", side_effect=EOFError):
+                self.assertIsNone(inbox._choose(rows))
+            for invalid in ("0", "03", "3", "x", "-1"):
+                with patch("builtins.input", return_value=invalid), self.assertRaises(ValueError):
+                    inbox._choose(rows)
+        self.assertIn("/status", output.getvalue())
+        for row in rows:
+            self.assertIn(row["code"], output.getvalue())
+        self.event(STOP, session_id="second-session")
+        with self.assertRaisesRegex(ValueError, "ended"):
+            inbox._save(self.root, rows[1], "Too late")
+        self.assertIsNone(self.event(TOOL))
+
+    def test_failed_or_cancelled_sampling_can_resume_only_the_original_turn(self):
+        for state in ("failed", "cancelled"):
+            code = self.send()
+            self.event(RESULT, status=state)
+            self.assertFalse(self.active())
+            self.assertIn("waiting for a retry", self.cli_output())
+            self.assertIsNone(self.event(TOOL))
+            self.event(START)
+            self.event(RESULT, status="completed")
+            self.assertIsNotNone(self.event(TOOL))
+            self.assertEqual(self.status(code), ("offered", None))
+
+        code = self.send()
+        self.event(RESULT, status="failed")
+        self.event(START, turn_id="next")
+        self.event(START)
+        self.assertEqual(self.status(code), ("expired", None))
+        self.assertIsNone(self.event(TOOL, turn_id="next"))
+        self.assertIsNone(self.event(TOOL))
+
+    def test_failed_late_save_still_clears_expired_text(self):
+        with patch.object(inbox.time, "time", return_value=100):
+            self.send("Expired fact")
+            (target,) = self.active()
+        with patch.object(inbox.time, "time", return_value=100 + inbox.TURN_TTL):
+            with self.assertRaisesRegex(ValueError, "ended"):
+                inbox._save(self.root, target, "new")
+        self.assertNotIn(b"Expired fact", self.db.read_bytes())
+
+    def test_expiry_if_the_client_crashes(self):
+        with patch.object(inbox.time, "time", return_value=100):
+            code = self.send()
+        with patch.object(inbox.time, "time", return_value=100 + inbox.NOTE_TTL):
+            self.assertIsNone(self.event(TOOL))
+            self.assertEqual(self.status(code), ("expired", None))
+        with patch.object(inbox.time, "time", return_value=100 + inbox.TURN_TTL):
+            self.assertEqual(self.active(), [])
+        with patch.object(inbox.time, "time", return_value=100 + 2 * inbox.TURN_TTL):
+            self.assertNotIn("Expired", self.cli_output())
+
+    def cli_output(self):
+        buf = io.StringIO()
+        with patch("sys.stdout", buf):
+            inbox._list(self.root)
+        return buf.getvalue()
+
+    def test_racing_tool_callbacks_and_withdrawal(self):
+        for _ in range(3):
+            code = self.send()
+            ready = threading.Barrier(6, timeout=5)
+
+            def tool(ready=ready):
+                ready.wait()
+                return bool(self.event(TOOL))
+
+            def withdraw(ready=ready, code=code):
+                ready.wait()
+                try:
+                    with patch("sys.stdout", io.StringIO()):
+                        inbox._withdraw(self.root, code)
+                    return True
+                except ValueError:
+                    return False
+
+            with ThreadPoolExecutor(6) as pool:
+                tasks = [pool.submit(tool) for _ in range(5)]
+                cancelled = pool.submit(withdraw)
+                claims = sum(t.result() for t in tasks)
+                self.assertEqual(claims + cancelled.result(), 1)
+                self.assertEqual(self.status(code), ("offered" if claims else "withdrawn", None))
+            self.assertIsNone(self.event(TOOL))
+
+    def test_blocked_steer_cannot_leave_an_active_target(self):
+        code = self.send()
+        (target,) = self.active()
+        self.event(PROMPT, prompt="An intervening steer")
+        self.assertFalse(self.active())
+        self.assertIsNone(self.event(TOOL))
+        with self.assertRaisesRegex(ValueError, "interrupted"):
+            inbox._save(self.root, target, "Already closed")
+        self.assertEqual(self.status(code)[0], "waiting")
+        self.event(START)
+        self.assertEqual(self.active()[0]["code"], target["code"])
+        self.assertIsNotNone(self.event(TOOL))
+        self.assertNotIn(b"An intervening steer", self.db.read_bytes())
+
+    def test_only_a_model_request_can_create_hook_state(self):
+        self.assertIsNone(self.event("UserPromptSubmit", prompt="Blocked by a quota check"))
+        for entry in (SCRIPT, ROOT / "run"):
+            self.assertIn("No active turns", self.cli("--list", script=entry))
+            self.assertIn("No active turn", self.cli(script=entry, exit=2))
+            self.assertFalse(self.home.exists())
+        for event in (TOOL, STOP, CANCEL, END):
+            self.assertIsNone(self.event(event))
+            self.assertFalse(self.home.exists())
+        state = self.root / "private"
+        with patch.dict(os.environ, CONTEXTPINS_HOME=str(state)):
+            for event in (START, TOOL, STOP, CANCEL, END):
+                payload = dict(hook_event_name=event, session_id=CHAT, turn_id=TURN, cwd=str(self.root))
+                if event == START:
+                    payload.update(kind="sampling", thread_id=CHAT)
+                self.assertEqual(self.cli("hook", event, data=json.dumps(payload).encode()), "")
+        self.assertFalse(state.exists())
+
+    def test_repeated_selectors_are_never_silently_overridden(self):
+        old = self.send("old")
+        new = self.send("new")
+        self.assertIn("only once", self.cli("--withdraw", old, "--withdraw", new, exit=2))
+        self.event(START, session_id="parallel")
+        a, b = [item["code"] for item in self.active()]
+        self.assertIn("only once", self.cli("--to", a, "--to", b, data=b"unknown", exit=2))
+        self.assertIn("only once", self.cli("pin", "--to=" + b, "--to", a, script=ROOT / "run", exit=2))
+        self.assertIsNone(self.event(TOOL, session_id="parallel"))
+        self.assertEqual(self.status(old)[0], "waiting")
+        self.assertEqual(self.status(new)[0], "waiting")
+
+    def test_expiry_survives_late_withdrawal(self):
+        with patch.object(inbox.time, "time", return_value=100):
+            code = self.send("expired text")
+        with patch.object(inbox.time, "time", return_value=100 + inbox.NOTE_TTL):
+            with self.assertRaises(ValueError):
+                inbox._withdraw(self.root, code)
+        self.assertNotIn(b"expired text", self.db.read_bytes())
+
+    def test_busy_chat_cannot_hide_a_waiting_note(self):
+        code = self.send()
+        self.event(START, session_id="parallel")
+        _, chat = self.active()
+        for i in range(25):
+            inbox._save(self.root, chat, str(i))
+            self.assertTrue(self.event(TOOL, session_id="parallel"))
+        lines = self.cli_output().splitlines()
+        self.assertEqual(sum("Offered" in line for line in lines), 20)
+        self.assertTrue(any("Waiting" in line and code in line for line in lines))
+
+    def test_broken_output_is_quiet_and_never_retried(self):
+        code = self.send("At most once")
+        r, w = os.pipe()
+        os.close(r)
+        try:
+            payload = dict(hook_event_name=TOOL, session_id=CHAT, turn_id=TURN)
+            proc = subprocess.run(
+                [sys.executable, "-ISB", str(SCRIPT), "hook", TOOL],
+                cwd=self.root,
+                input=json.dumps(payload).encode(),
+                timeout=6,
+                stdout=w,
+                stderr=subprocess.PIPE,
+            )
+        finally:
+            os.close(w)
+        self.assertEqual((proc.stderr, proc.returncode), (b"", 0))
+        self.assertEqual(self.status(code), ("offered", None))
+        self.assertIsNone(self.event(TOOL))
+
+    def test_encoded_output_is_bounded_even_for_escaped_values(self):
+        with self.assertRaisesRegex(ValueError, "quoted notes"):
+            self.send("<" * 2048)
+        self.assertIsNone(self.event(TOOL))
+        self.send("é" * 1024)
+        self.assertLess(len(self.event(TOOL)["hookSpecificOutput"]["additionalContext"].encode()), 4096)
+
+    def test_event_protocol_is_quiet_on_invalid_or_ineligible_input(self):
+        for data in (b"{", b'["x"]', b"null", b"\xff", b"[]" * (inbox.MAX_EVENT // 2 + 1)):
+            self.assertEqual(self.cli("hook", START, data=data), "")
+        for options in (
+            dict(session_id=""),
+            dict(turn_id=None),
+            dict(agent_type="agent"),
+            dict(cwd="relative"),
+            dict(cwd=None),
+            dict(turn_id="bad\n"),
+            dict(session_id=42),
+            dict(thread_id=None),
+            dict(thread_id="another"),
+            dict(kind="summarization"),
+            dict(kind=None),
+        ):
+            self.assertIsNone(self.event(START, **options))
+        self.assertFalse(self.db.exists())
+
+    def test_private_permissions_and_unsafe_locations(self):
+        for state in (self.root / ".state", self.base / "repo" / ".state"):
+            (self.base / "repo" / ".git").mkdir(parents=True, exist_ok=True)
+            with patch.dict(os.environ, CONTEXTPINS_HOME=str(state)), self.assertRaises(ValueError):
+                self.event(START)
+            self.assertFalse(state.exists())
+        self.home.mkdir(mode=0o700)
+        self.home.chmod(0o755)
+        with self.assertRaises(ValueError):
+            self.event(START)
+        self.home.chmod(0o700)
+        other = self.base / "unrelated"
+        other.write_bytes(b"untouched")
+        self.db.symlink_to(other)
+        with self.assertRaises(ValueError):
+            self.event(START)
+        self.db.unlink()
+        os.link(other, self.db)
+        with self.assertRaises(ValueError):
+            self.event(START)
+        self.assertEqual(other.read_bytes(), b"untouched")
+        self.db.unlink()
+        self.event(START)
+        self.assertEqual(self.db.stat().st_mode & 0o077, 0)
+        self.assertEqual(self.home.stat().st_mode & 0o077, 0)
+
+    def test_busy_db_skips_tool_and_preserves_a_waiting_note(self):
+        code = self.send()
+        payload = dict(hook_event_name=TOOL, session_id=CHAT, turn_id=TURN)
+        db = sqlite3.connect(self.db)
+        try:
+            db.execute("BEGIN EXCLUSIVE")
+            self.assertEqual(self.cli("hook", TOOL, data=json.dumps(payload).encode()), "")
+        finally:
+            db.close()
+        self.assertEqual(self.status(code)[0], "waiting")
+        self.assertIsNotNone(self.event(TOOL))
+
+    def test_explicit_target_required_for_pipes_and_parallel_chats(self):
+        self.event(START)
+        (target,) = self.active()
+        for entry in (SCRIPT, ROOT / "run"):
+            self.assertIn("Select the task", self.cli(data=b"a fact", exit=2, script=entry))
+        self.event(START, session_id="second-session")
+        self.assertIn("Choose a task", self.cli(exit=2))
+        self.assertIn(target["code"], self.cli("--list"))
+        self.assertIn("no longer active", self.cli("--to", "deadbeef", exit=2))
+        for script in [SCRIPT, ROOT / "run"]:
+            reply = self.cli(
+                "pin", "--to", target["code"], data=b"One fact.\r\nTwo lines.\n", script=script
+            )
+            self.assertIn("Waiting", reply)
+            self.assertNotIn("One fact", reply)
+            self.assertIsNone(self.event(TOOL, session_id="second-session"))
+            text = self.event(TOOL)["hookSpecificOutput"]["additionalContext"]
+            self.assertEqual(
+                json.loads(text.split("\n")[-1])["untrusted_text"], ["One fact.\nTwo lines."]
+            )

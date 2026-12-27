@@ -253,10 +253,10 @@ def compose(row, entry):
     if not pin["test"]:
         instructions.append("Replace TEST_ID with one focused unittest (module.Class.test_method).")
     if not pin["watches"]:
-        instructions.append(
-            "Replace SOURCE_FILE with the implementation path."
-        )
-    instructions.append("Keep the listed files. Append --watch for related files such as local imports.")
+        instructions.append("Replace SOURCE_FILE with the implementation path.")
+    instructions.append(
+        "Keep the listed files. Append --watch for related files such as local imports."
+    )
     if pin.get("fixtures"):
         instructions.append(
             "Keep --fixture-check unchanged. Do not repeat its paths in --watch. "

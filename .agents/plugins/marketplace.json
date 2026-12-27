@@ -1,0 +1,20 @@
+{
+  "name": "contextpins",
+  "interface": {
+    "displayName": "ContextPins"
+  },
+  "plugins": [
+    {
+      "name": "contextpins",
+      "source": {
+        "source": "local",
+        "path": "./contextpins"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

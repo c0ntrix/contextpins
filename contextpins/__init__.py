@@ -1,3 +1,3 @@
-"""A local companion for late requirements in an active Codex turn."""
+"""Add context to a running Codex task."""
 
-VERSION = "0.1.0b1"
+VERSION = "0.2.0-beta.1"

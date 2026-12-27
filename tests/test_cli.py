@@ -109,7 +109,8 @@ class Commands(unittest.TestCase):
         one, two = self.temp / "my tools", self.temp / "elsewhere"
         result = self.invoke("install", str(one))
         self.assertEqual(
-            shlex.split(result.split("Try the demo with ")[1]), [str(one / "contextpins"), "demo"]
+            shlex.split(result.split("In the task folder, run ")[1]),
+            [str(one / "contextpins"), "--list"],
         )
         binary = one / "contextpins"
         self.assertTrue(binary.stat().st_mode & stat.S_IXUSR)
@@ -240,7 +241,9 @@ class Commands(unittest.TestCase):
         (self.root / "codebase.py").write_text("from amounts import data\n")
         dependency = self.root / "amounts.py"
         dependency.write_text("data = 1\n")
-        request = self.invoke("paste", "--test", "example.Test.test_old", "--watch", "codebase.py", "CSV")
+        request = self.invoke(
+            "paste", "--test", "example.Test.test_old", "--watch", "codebase.py", "CSV"
+        )
         self.assertIn("Append --watch", request)
         args = shlex.split(request.splitlines()[-1])[3:]
         self.invoke(*args, "--watch=amounts.py")

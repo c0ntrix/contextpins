@@ -1,0 +1,81 @@
+{
+  "hooks": {
+    "PreModelRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -ISB \"$PLUGIN_ROOT/inbox.py\" hook PreModelRequest",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -ISB \"$PLUGIN_ROOT/inbox.py\" hook PostToolUse",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -ISB \"$PLUGIN_ROOT/inbox.py\" hook Stop",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -ISB \"$PLUGIN_ROOT/inbox.py\" hook Interrupt",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -ISB \"$PLUGIN_ROOT/inbox.py\" hook SessionEnd",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PostModelRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -ISB \"$PLUGIN_ROOT/inbox.py\" hook PostModelRequest",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -ISB \"$PLUGIN_ROOT/inbox.py\" hook UserPromptSubmit",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,4 +1,4 @@
-#!/usr/bin/env -S python3 -I
+#!/usr/bin/env -S python3 -ISB
 """Source checkout launcher. The installed version is a single executable zipapp."""
 
 import sys
