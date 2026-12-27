@@ -421,6 +421,16 @@ class Inbox(unittest.TestCase):
         self.send("é" * 1024)
         self.assertLess(len(self.event(TOOL)["hookSpecificOutput"]["additionalContext"].encode()), 4096)
 
+    def test_oversized_tool_input_drains_without_claiming_a_waiting_note(self):
+        code = self.send()
+        body = io.BytesIO(b"x" * (inbox.MAX_EVENT + 100000))
+        with patch.object(sys, "stdin", Mock(buffer=body)), patch.object(inbox, "handle") as handle:
+            inbox.hook(TOOL)
+        handle.assert_not_called()
+        self.assertEqual(body.read(), b"")
+        self.assertEqual(self.status(code)[0], "waiting")
+        self.assertIsNotNone(self.event(TOOL))
+
     def test_event_protocol_is_quiet_on_invalid_or_ineligible_input(self):
         for data in (b"{", b'["x"]', b"null", b"\xff", b"[]" * (inbox.MAX_EVENT // 2 + 1)):
             self.assertEqual(self.cli("hook", START, data=data), "")
@@ -448,12 +458,15 @@ class Inbox(unittest.TestCase):
             self.assertFalse(state.exists())
         self.home.mkdir(mode=0o700)
         self.home.chmod(0o755)
+        self.assertIn("mode 700", self.cli("--list", exit=2))
+        self.assertFalse(self.db.exists())
         with self.assertRaises(ValueError):
             self.event(START)
         self.home.chmod(0o700)
         other = self.base / "unrelated"
         other.write_bytes(b"untouched")
         self.db.symlink_to(other)
+        self.assertIn("mode 600", self.cli("--list", exit=2))
         with self.assertRaises(ValueError):
             self.event(START)
         self.db.unlink()

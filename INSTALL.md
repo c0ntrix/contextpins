@@ -6,17 +6,19 @@ Install the plugin and its small note command in the user's usual local Codex CL
 
 ## Manual setup
 
-You need Git, Python 3.9+ with SQLite and zlib, and a [supported local Codex CLI](https://github.com/c0ntrix/contextpins/blob/main/docs/how-it-works.md#tested-versions) on macOS or Linux. Both `codex` and `python3` must be available where Codex runs. Work in a project folder below your home directory or in another checkout. The default inbox lives under your home directory, so don't use `$HOME` itself as the project.
+You need Git, Python 3.9+ with SQLite and zlib, and a [current local Codex CLI](https://github.com/c0ntrix/contextpins/blob/main/docs/how-it-works.md#tested-versions) on macOS or Linux. Use an actual `python3` executable on the PATH that Codex hooks see. A shell alias alone won’t work. Work in a project folder below your home directory or in another checkout. The default inbox lives under your home directory, so don't use `$HOME` itself as the project.
 
 ### 1. Check your environment
 
 ```sh
-python3 -ISB -c 'import sqlite3, sys, zlib; sys.exit(0 if sys.version_info >= (3, 9) else "Python 3.9+ required")'
+git --version
+codex --version
+python3 -ISB -c 'import sqlite3, sys, zlib; sys.exit(0 if sys.version_info >= (3, 9) and sys.platform in ("darwin","linux") else "Use Python 3.9+ on macOS or Linux")'
 codex plugin marketplace list --json
 codex plugin list --json
 ```
 
-If a check fails, resolve it before installing. If `contextpins` already points to another source, stop and show the conflict. If it’s disabled, adding it again would enable it. If the matching plugin and command already work, skip to verification.
+If a check fails, resolve it before installing. Codex CLI 0.170 and older lack [fields the plugin needs](https://github.com/c0ntrix/contextpins/blob/main/docs/how-it-works.md#tested-versions). If `contextpins` already points to another source, stop and show the conflict. If it’s disabled, adding it again would enable it. If the matching plugin and command already work, skip to verification.
 
 ### 2. Add the plugin and command
 
@@ -44,6 +46,13 @@ Check that the plugin is installed and enabled. The command should match the ins
 Reopen the same chat and use `/hooks`, or **Settings → Hooks** where available. Review only the [seven expected commands](https://github.com/c0ntrix/contextpins/blob/main/contextpins/hooks/hooks.json). Each runs `python3 -ISB "$PLUGIN_ROOT/inbox.py" hook` followed by the event name. A plugin listing alone does not confirm delivery. Until the user has reviewed the hooks, report that approval is pending.
 
 Start a task as usual. While Codex is running a command, open a second terminal in the exact task folder and run `contextpins`. [Try the two-log example](https://github.com/c0ntrix/contextpins/blob/main/docs/example.md).
+
+## If the command doesn’t work
+
+- **No active turns** · Check the seven hooks, the folder and the profile. A task appears when Codex starts a model request. The turn may already be over. [Tested versions](https://github.com/c0ntrix/contextpins/blob/main/docs/how-it-works.md#tested-versions)
+- **Private directory required** · Keep the inbox outside every checkout in a directory you own with mode 700. Don’t change permissions on a shared folder.
+- **`env` rejects `-S`** · Use `python3 -ISB "$HOME/.local/bin/contextpins" --list`. Drop `--list` to add a note.
+- **Windows** · Native Windows isn’t supported. [WSL 2](https://learn.chatgpt.com/docs/windows/wsl) is untested. If you try it, use the Linux CLI, Python and both terminals as the same user in one distribution. Keep the inbox on the [Linux filesystem](https://learn.microsoft.com/en-us/windows/wsl/file-permissions), outside `/mnt/c`.
 
 ## Mac project action
 

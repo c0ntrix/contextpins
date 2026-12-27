@@ -1,6 +1,6 @@
 # How notes reach Codex
 
-ContextPins runs locally. The command writes a short note to a private inbox. A [Codex hook](https://learn.chatgpt.com/docs/hooks#posttooluse) checks that inbox after a supported tool returns. It offers waiting notes together with the tool result. The plugin never calls Steer, Queue or an inference API. The hooks run synchronously, so they add some local processing time. There’s no background service.
+ContextPins runs locally. The command writes a short note to a private inbox. A [Codex hook](https://learn.chatgpt.com/docs/hooks#posttooluse) checks that inbox after a supported tool returns. It offers waiting notes together with the tool result. The plugin never calls Steer, Queue or an inference API. The hooks start Python on each matching event, even if you never send a note. This adds time to model requests and local tool calls. There’s no background service.
 
 ## Choose a turn
 
@@ -30,7 +30,7 @@ Only write facts you would share with your model provider. Do not paste credenti
 
 The local file is `~/.local/state/contextpins/inbox.sqlite3`. Both the helper and Codex must use the same private state directory. Set `CONTEXTPINS_HOME` to an absolute path outside any checkout if you need another location. Use a directory you own with mode `700`.
 
-The database holds opaque keys for the project, chat and turn, a short chat suffix, times, random codes and status. Waiting text is **unencrypted**. Claiming, withdrawing or expiring a note clears its text. Turn records age out two days after registration. Cleanup runs on the next successful local access. A closed laptop or an uninstalled plugin won't do scheduled cleanup. Local backups and other processes with your permissions can still see data.
+The first eligible model request creates the database, even if you never add a note. It holds opaque keys for the project, chat and turn, a short chat suffix, times, random codes and status. Waiting text is **unencrypted**. Claiming, withdrawing or expiring a note clears its text. Turn records age out two days after registration. Cleanup runs on the next successful local access. A closed laptop or an uninstalled plugin won't do scheduled cleanup. Local backups and other processes with your permissions can still see data.
 
 The client supplies hook input, which can include a prompt, command, tool result or final response. ContextPins stores none of those fields. It doesn't open the transcript, inspect project contents or monitor the clipboard. The [older test recorder](usage.md) uses different storage.
 
@@ -49,6 +49,8 @@ Subagents and events without the necessary IDs are ignored. A tool can run from 
 Each target closes after 24 hours, even if the task is still running. If the client crashes or a close event goes missing, an old task can stay listed until then. An exact turn ID prevents delivery to a replacement turn. A new sampling request for the same turn in a different project closes the original target. If another plugin extends a task after a Stop event, the original inbox stays closed.
 
 ## Tested versions
+
+Use a current stable Codex CLI. The model request event in [0.170.0](https://github.com/openai/codex/blob/rust-v0.170.0/codex-rs/hooks/src/events/model_request.rs#L62-L75) lacks the `kind` and `thread_id` fields used to identify a live task. [0.171.0](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/hooks/src/events/model_request.rs#L111-L137) includes those fields. Our checks cover the builds below.
 
 | Environment | What ran |
 | --- | --- |

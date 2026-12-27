@@ -74,11 +74,14 @@ def _database(root, *, create):
             "Run in the task folder. CONTEXTPINS_HOME must be absolute and outside the project."
         )
     path = base / "inbox.sqlite3"
-    if not create and not path.exists():
-        return None
     if create:
         base.mkdir(mode=0o700, parents=True, exist_ok=True)
-    s = base.lstat()
+    try:
+        s = base.lstat()
+    except FileNotFoundError:
+        if not create:
+            return None
+        raise
     if not stat.S_ISDIR(s.st_mode) or s.st_uid != os.getuid() or s.st_mode & 0o077:
         raise ValueError("Use a private ContextPins directory you own (mode 700).")
     if create and not path.exists():
@@ -88,7 +91,12 @@ def _database(root, *, create):
             pass  # Simultaneous first use. Check ownership before opening.
         else:
             os.close(fd)
-    s = path.lstat()
+    try:
+        s = path.lstat()
+    except FileNotFoundError:
+        if not create:
+            return None
+        raise
     if not stat.S_ISREG(s.st_mode) or s.st_uid != os.getuid() or s.st_nlink != 1 or s.st_mode & 0o077:
         raise ValueError("Use a private, unlinked inbox file you own (mode 600).")
     return path
@@ -231,14 +239,19 @@ def hook(event):
     """Quiet failure. An inbox problem must not block Codex or leak hook input."""
     try:
         payload = sys.stdin.buffer.read(MAX_EVENT + 1)
-        if len(payload) <= MAX_EVENT:
-            result = handle(event, json.loads(payload))
-            if result:
-                # A cancelled reader can close the pipe before we write.
-                # Avoid a second flush (and a traceback) at process exit.
-                data = (json.dumps(result, ensure_ascii=False) + "\n").encode()
-                while data:
-                    data = data[os.write(sys.stdout.fileno(), data) :]
+        if len(payload) > MAX_EVENT:
+            # Let the caller finish its write without a broken pipe. Discard
+            # large tool results in bounded chunks without parsing or storing them.
+            while sys.stdin.buffer.read(65536):
+                pass
+            return
+        result = handle(event, json.loads(payload))
+        if result:
+            # A cancelled reader can close the pipe before we write.
+            # Avoid a second flush (and a traceback) at process exit.
+            data = (json.dumps(result, ensure_ascii=False) + "\n").encode()
+            while data:
+                data = data[os.write(sys.stdout.fileno(), data) :]
     except (OSError, sqlite3.Error, ValueError, RecursionError, RuntimeError):
         return
 
@@ -394,16 +407,40 @@ def _read(stream):
         raise ValueError("Use UTF-8 for your note.") from None
 
 
+def _redraw(line):
+    """Return to the first visible row before editing a wrapped line."""
+    import unicodedata
+
+    try:
+        cols, rows = os.get_terminal_size(sys.stdout.fileno())
+    except OSError:
+        cols = rows = 0
+    if not cols or not rows:
+        return "\r\x1b[K"
+    cells = 0
+    for ch in line:
+        if ch == "\t":
+            cells += 8 - cells % 8
+        elif not unicodedata.combining(ch):
+            wide = unicodedata.east_asian_width(ch) in ("W", "F")
+            if wide and cells % cols == cols - 1:
+                cells += 1
+            cells += 2 if wide else 1
+    up = min(rows - 1, (max(1, cells) - 1) // cols)
+    return f"\r\x1b[{up}A\x1b[J" if up else "\r\x1b[K"
+
+
 def _erase(draft, key):
     """Support Backspace, Ctrl+U and Ctrl+W within the current line."""
     prefix, newline, line = draft.rpartition("\n")
+    redraw = _redraw(line)
     if key == "\x15":
         line = ""
     elif key == "\x17":
         line = re.sub(r"\S*\s*$", "", line)
     else:
         line = line[:-1]
-    return prefix + newline + line, "\r\x1b[K" + line
+    return prefix + newline + line, redraw + line
 
 
 def _draft(fd):

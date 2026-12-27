@@ -37,6 +37,13 @@ class Terminal(unittest.TestCase):
         self.assertEqual(value, "one right\ntwo 東")
         self.assertNotIn("\x1b[31m", echo)
 
+    def test_redraw_returns_to_the_first_displayed_row(self):
+        with patch.object(os, "get_terminal_size", return_value=(8, 24)):
+            self.assertEqual(inbox._redraw("abcdefgh"), "\r\x1b[K")
+            self.assertEqual(inbox._redraw("abcdefghi"), "\r\x1b[1A\x1b[J")
+            self.assertEqual(inbox._redraw("東京東京e\u0301"), "\r\x1b[1A\x1b[J")
+            self.assertEqual(inbox._redraw("abcdefg東"), "\r\x1b[1A\x1b[J")
+
     def test_drain_invalid_or_oversized_input(self):
         for chunk in (b"bad\0input", b"x" * (inbox.MAX_NOTE + 2), b"\xff"):
             with (
