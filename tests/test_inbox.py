@@ -352,17 +352,16 @@ class Inbox(unittest.TestCase):
             inbox.pin(args, panel)
         panel.compose.assert_called_once()
 
-    def test_piped_receipt_does_not_hide_the_target_or_capture_the_draft(self):
+    def terminal(self, *args, keys, exit=0):
         import select
         import termios
         import time
 
-        self.event(START)
         master, slave = os.openpty()
         self.addCleanup(os.close, master)
         self.addCleanup(os.close, slave)
         flags = termios.tcgetattr(slave)
-        cmd = [sys.executable, "-ISB", SCRIPT, "--chat", CHAT]
+        cmd = [sys.executable, "-ISB", SCRIPT, *args]
         with subprocess.Popen(
             cmd, cwd=self.root, stdin=slave, stdout=subprocess.PIPE, stderr=slave
         ) as child:
@@ -373,7 +372,7 @@ class Inbox(unittest.TestCase):
                     view += os.read(master, 8192)
                 self.assertIn(b"Project (UTC)", view)
                 self.assertIn(CHAT[-8:].encode(), view)
-                os.write(master, b"A typed fact.\x04")
+                os.write(master, keys)
                 # macOS waits for terminal output to drain before restoring flags.
                 deadline = time.monotonic() + 5
                 while child.poll() is None:
@@ -384,14 +383,52 @@ class Inbox(unittest.TestCase):
             finally:
                 if child.poll() is None:
                     child.kill()
-        self.assertEqual(child.returncode, 0)
+        self.assertEqual(child.returncode, exit, view)
         self.assertEqual(termios.tcgetattr(slave), flags)
+        return slave, receipt
+
+    def test_single_chat_paste_checks_the_full_id_after_a_suffix_collision(self):
+        closed = "12345678" + CHAT[8:]
+        self.event(START, session_id=closed)
+        self.event(START)
+        self.event(END, session_id=closed)
+        for ref in (CHAT, "codex://threads/" + CHAT):
+            with self.subTest(match=ref):
+                self.terminal(keys=f"\x1b[200~{ref}\x1b[201~\rOne.\rTwo.\x04".encode())
+                text = self.event(TOOL)["hookSpecificOutput"]["additionalContext"]
+                self.assertEqual(json.loads(text.split("\n")[-1])["untrusted_text"], ["One.\nTwo."])
+        before = self.cli("--list")
+        for draft in (f"{closed}\rPrivate fact.", f"codex://threads/{closed}\rPrivate fact.", CHAT):
+            with self.subTest(rejected=draft):
+                self.terminal(keys=f"\x1b[200~{draft}\x1b[201~\x04".encode(), exit=2)
+                self.assertEqual(self.cli("--list"), before)
+                self.assertIsNone(self.event(TOOL))
+
+    def test_explicit_targets_keep_uuid_text_and_show_the_chat_on_receipts(self):
+        self.event(START)
+        (row,) = self.active()
+        for args in (("--chat", CHAT), ("--to", row["code"])):
+            self.terminal(*args, keys=(TURN + "\x04").encode())
+        receipt = self.cli("--to", row["code"], data=TURN.encode())
+        text = self.event(TOOL)["hookSpecificOutput"]["additionalContext"]
+        self.assertEqual(json.loads(text.split("\n")[-1])["untrusted_text"], [TURN] * 3)
+        self.event(END)
+        for line in (receipt.splitlines()[0], self.cli("--list", receipt.split()[1])):
+            with self.subTest(line=line):
+                self.assertIn("chat …" + CHAT[-8:], line)
+
+    def test_piped_receipt_does_not_hide_the_target_or_capture_the_draft(self):
+        import termios
+
+        self.event(START)
+        slave, receipt = self.terminal("--chat", CHAT, keys=b"A typed fact.\x04")
         self.assertIn(b"Waiting", receipt)
         self.assertNotIn(b"A typed fact", receipt)
         self.assertNotIn(b"\x1b", receipt)
         self.assertIn("A typed fact.", self.event(TOOL)["hookSpecificOutput"]["additionalContext"])
 
         (row,) = self.active()
+        flags = termios.tcgetattr(slave)
         result = subprocess.run(
             [sys.executable, "-ISB", SCRIPT, "--to", row["code"]],
             cwd=self.root,
