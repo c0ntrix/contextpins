@@ -6,6 +6,8 @@ ContextPins runs locally. The command writes a short note to a private inbox. A 
 
 Open a second terminal in the folder where the task started. Run `contextpins`. Check the project path and chat before writing. If only one task is active, the editor opens immediately. If you see **Choose a chat**, type a number or paste the full **Session** ID from `/status`.
 
+**If the picker disappeared**, another chat may have finished. In the terminal editor opened by bare `contextpins`, you can put a full ID or `codex://threads/…` link on a separate first line. ContextPins checks it against the one remaining chat. Only the lines below it become the note. A mismatch or an empty note sends nothing. To use a UUID as the first line of the note itself, select the target explicitly.
+
 | Choose by | Command | If the work has moved on |
 | --- | --- | --- |
 | Chat | `contextpins --chat SESSION_ID` | Opens the task running in this chat **now**. If the chat is idle, nothing opens. |
@@ -24,7 +26,7 @@ Paste the note only when the editor asks for it. Press **Ctrl+D** to submit. In 
 | Expired | The turn closed, its 24-hour registration ended or the note was waiting for an hour. |
 | Withdrawn | You cancelled the note before the hook claimed it. |
 
-`contextpins --list` shows every waiting note and the 20 most recently submitted notes that have left the queue. Look up an older receipt with `contextpins --list NOTE_ID`. Each task allows four waiting notes totaling 2,048 UTF-8 bytes. Quoting unusual text can hit a separate 4,096-byte limit.
+The receipt and `contextpins --list` show the task ID and the chat suffix, even after the turn ends. The list includes every waiting note and the 20 most recently submitted notes that have left the queue. Look up an older receipt with `contextpins --list NOTE_ID`. Each task allows four waiting notes totaling 2,048 UTF-8 bytes. Quoting unusual text can hit a separate 4,096-byte limit.
 
 **Changing direction?** Withdraw outdated notes before using Steer. It can keep the same turn open, including notes that are waiting or still being typed. Listing and withdrawing both require the original folder at its original path. Moving or replacing the folder won’t recall a submitted note.
 

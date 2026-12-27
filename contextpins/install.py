@@ -18,6 +18,7 @@ SKILL = ("SKILL.md", "agents/openai.yaml")
 PREVIOUS_COMMANDS = {
     "c97b58971e87eddef87477a1d42b4854e0049545c312e5f0b81a10b29f17cd83",  # 0.2.0-beta.1
     "53ef3862a1999a6da71d1360bb147ec6bf4e37eaf35c767525a62335cf4d7b42",  # 0.2.0-beta.2
+    "752811bbd9d053884ee4689c587df87a6b6b99f1f1a83b9484dd45415070bb5e",  # 0.2.0-beta.3
 }
 NOTICES = (
     "README.md",
