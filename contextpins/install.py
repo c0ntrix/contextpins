@@ -21,6 +21,7 @@ PREVIOUS_COMMANDS = {
     "752811bbd9d053884ee4689c587df87a6b6b99f1f1a83b9484dd45415070bb5e",  # 0.2.0-beta.3
     "36b31696d488d3dbf6d9614a1091983a27dcf061d521c93984fc1b85fcdd5acc",  # 0.2.0-beta.4
     "08d5fa9c6eb7eb268ddbef31366b0b1a17def4659fad1777b47b5e9c793ab18f",  # 0.2.0-beta.5
+    "766345eef6086741c7866a0b2657b3c4f156a3c3914622965c5710fb7d5ebf3a",  # 0.2.0-beta.6
 }
 NOTICES = (
     "README.md",

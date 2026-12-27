@@ -4,11 +4,11 @@ ContextPins runs locally. The command writes a short note to a private inbox. A 
 
 ## Choose a turn
 
-Open a second terminal in the folder where the task started. Run `contextpins`. Check the project path and chat before writing. If only one task is active, the editor opens immediately. If you see **Choose a chat**, type a number or paste the chat ID.
+Open a second terminal in the folder where the task started. Run `contextpins`. Check the project path and chat before writing. If only one task is active, the editor opens immediately. If you see **Choose a chat**, type a number or paste the chat ID, then press Enter. The terminal checks that the task is still active and has room for a note before you start writing.
 
 **Check the recipient.** In Codex, open `/status` and use ← or → to reach **Session**. Copy the full ID or the `Session:` row alone. The rest of the screen can include account details.
 
-In `contextpins` or `contextpins --window`, put that ID, row or a local `codex://threads/…` link on its own first line. This optional check also works if a chat finishes and the picker disappears. The address must match the selected chat. It never switches chats. A mismatch or an empty note sends nothing. To include a literal ID or link as the first line of your note, choose a target explicitly.
+In `contextpins` or `contextpins --window`, put that ID, row or a local `codex://threads/…` link on its own first line. This optional check also works if a chat finishes and the picker disappears. The address must match the selected chat. It never switches chats. A mismatch or an empty note sends nothing. If the ID wraps or is cut off, copy the full ID onto one line. With `--chat` or `--to`, every line is note text, including an ID or link.
 
 | Choose by | Command | If the work has moved on |
 | --- | --- | --- |
@@ -28,11 +28,11 @@ Paste the note only when the editor asks for it. Press **Ctrl+D** to submit. In 
 | Expired | The turn closed, its 24-hour registration ended or the note was waiting for an hour. |
 | Withdrawn | You cancelled the note before the hook claimed it. |
 
-The receipt and `contextpins --list` show the task ID and the chat suffix, even after the turn ends. The list includes every waiting note and the 20 most recently submitted notes that have left the queue. Look up a specific receipt with `contextpins --list NOTE_ID`. Receipts expire 48 hours after the turn starts. A missing receipt tells you nothing about whether Codex used the note.
+Use **Check** on the receipt to see whether your note is still waiting. The receipt and `contextpins --list` show the task ID and the chat suffix, even after the turn ends. The list includes every waiting note and the 20 most recently submitted notes that have left the queue. Look up a specific receipt with `contextpins --list NOTE_ID`. Receipts expire 48 hours after the turn starts. A missing receipt tells you nothing about whether Codex used the note.
 
 **Task paused?** A waiting note marked **only if this turn resumes** can still reach a retry of the original turn. A new turn in the same chat won’t pick it up. Check the original reply and repeat an essential fact yourself when you resume.
 
-Each task allows four waiting notes totaling 2,048 UTF-8 bytes. Quoting unusual text can hit a separate 4,096-byte limit.
+Each task allows four waiting notes totaling 2,048 UTF-8 bytes. Quoting unusual text can hit a separate 4,096-byte limit. The terminal checks the available space when you choose the task and checks again when you send.
 
 **Changing direction?** Withdraw outdated notes before using Steer. It can keep the same turn open, including notes that are waiting or still being typed. Listing and withdrawing both require the original folder at its original path. Moving or replacing the folder won’t recall a submitted note.
 
@@ -66,6 +66,12 @@ The client supplies hook input, which can include a prompt, command, tool result
 Subagents and events without the necessary IDs are ignored. A tool can run from a different folder without changing the target. An interim process ID may come back before the completed command triggers a hook. [Shell commands, edits and model-invoked MCP calls](https://learn.chatgpt.com/docs/hooks#tool-coverage) can trigger this event. Hosted web search cannot. Very large events (over 8 MiB), missing permissions or a busy store can cause a missed opportunity.
 
 Each target closes after 24 hours, even if the task is still running. If the client crashes or a close event goes missing, an old task can stay listed until then. An exact turn ID prevents delivery to a replacement turn. A new sampling request for the same turn in a different project closes the original target. If another plugin extends a task after a Stop event, the original inbox stays closed.
+
+### How much time do they add?
+
+Even with no notes, each hook starts Python. On one Apple M5 Mac, a turn with one shell command took an extra **110 ms with Python 3.12** or **280 ms with Python 3.9**, rounded to the nearest 10 ms. More tool calls run more hooks.
+
+We compared matching turns with and without ContextPins 0.2.0-beta.7 in Codex CLI 0.178.0. We timed submission to turn completion with scripted local replies and alternated which profile ran first. The figures are median differences after warmup, with 8 pairs on Python 3.12.16 and 24 on 3.9.6. Your machine, Python build and task will affect the result.
 
 ## Tested versions
 

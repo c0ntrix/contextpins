@@ -1,3 +1,3 @@
 """Add context to a running Codex task."""
 
-VERSION = "0.2.0-beta.6"
+VERSION = "0.2.0-beta.7"

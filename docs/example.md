@@ -31,6 +31,25 @@ In the second trial the driver submitted the note at the command completion even
 
 </details>
 
+### Same folder, two chats
+
+What happens if you paste the wrong ID while two test runs are in flight?
+
+We ran two read-only Codex chats in one folder. We chose the first chat
+and pasted a `Session:` row from the second, split across two lines.
+ContextPins refused the note. With the full first ID on one line, we
+sent the 403-second baseline for x1.
+
+| Chat | Command output | What Codex reported |
+| --- | --- | --- |
+| x1 | 311 tests, no failures, 374 seconds | 29 seconds faster than the previous run. |
+| x2 | 273 tests, no failures, 301 seconds | Just the current result. |
+
+Each chat ran one command and answered once. The only **Offered**
+receipt belonged to x1. This was a live GPT-6.3 Astra trial with
+synthetic logs, Codex CLI 0.178.0, ContextPins 0.2.0-beta.7 and
+temporary session hooks. A terminal driver entered both notes.
+
 ## Which log came first?
 
 The export uses UTC. The backup uses the clock on the wall at the facility. The logs show the same day.
@@ -44,7 +63,7 @@ Codex has already started reading the logs when you remember that the wall clock
 
 ## Try it in a scratch folder
 
-[Install the plugin and command](../INSTALL.md) and review the hooks. Save this short file as `audit.py` in a new folder. The delay gives you time to enter the note.
+[Install the plugin and command](../INSTALL.md) and approve the hooks in `/hooks` if you trust them. Save this short file as `audit.py` in a new folder. The delay gives you time to enter the note.
 
 ```python
 import time

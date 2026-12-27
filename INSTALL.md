@@ -37,6 +37,8 @@ Use a bin directory you own. If it’s a symlink, allows group or public writes,
 
 ### 3. Verify and review
 
+If you chose a separate location, use the full path the installer printed **everywhere** below, including in the Mac action. Leave the other `contextpins` command alone.
+
 ```sh
 codex plugin list --marketplace contextpins --json
 "$HOME/.local/bin/contextpins" --version
@@ -45,7 +47,7 @@ codex plugin list --marketplace contextpins --json
 
 Check that the plugin is installed and enabled. The command should match the installed plugin version. **No active turns** is normal before your first task. Use `contextpins` if `$HOME/.local/bin` is already on PATH and points to this installation. Otherwise use the full path above.
 
-Reopen the same chat and use `/hooks`, or **Settings → Hooks** where available. Review only the [seven expected commands](https://github.com/c0ntrix/contextpins/blob/main/contextpins/hooks/hooks.json). Each runs `python3 -ISB "$PLUGIN_ROOT/inbox.py" hook` followed by the event name. A plugin listing alone does not confirm delivery. Until the user has reviewed the hooks, report that approval is pending.
+Reopen the same chat and use `/hooks`, or **Settings → Hooks** where available. Review only the [seven expected commands](https://github.com/c0ntrix/contextpins/blob/main/contextpins/hooks/hooks.json). Each runs `python3 -ISB "$PLUGIN_ROOT/inbox.py" hook` followed by the event name. A plugin listing alone does not confirm delivery. Hooks run only after approval. If you trust the commands, approve them yourself. Installing agents should report approval as pending until then.
 
 Start a task as usual. While Codex is running a command, open a second terminal in the exact task folder and run `contextpins`. [Try the two-log example](https://github.com/c0ntrix/contextpins/blob/main/docs/example.md#which-log-came-first).
 
@@ -68,7 +70,9 @@ Check the project and chat, type a fact and choose **Add note**. The project act
 
 ## Update or remove
 
-Wait for active work to finish. Check that the enabled plugin comes from the expected GitHub marketplace. To update both the plugin and the note command, run
+Wait for active work to finish. Check that the enabled plugin comes from the expected GitHub marketplace. If you used a separate location, add that **directory** after `--update` in the last line, for example `--update "$HOME/.contextpins.ABC123"`. Use your actual directory name.
+
+To update both the plugin and the note command, run
 
 ```sh
 codex plugin marketplace upgrade contextpins &&
@@ -90,7 +94,7 @@ python3 -ISB "$installedPath/install.py" "$stage" &&
 "$stage/contextpins" --list
 ```
 
-Use the full path printed by the installer. Keep it separate from other programs named `contextpins`.
+Keep the full path printed by the installer. You’ll need its directory for future updates.
 
 To uninstall, remove the plugin before the marketplace.
 

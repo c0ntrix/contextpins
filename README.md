@@ -23,7 +23,7 @@ Ask Codex in your usual chat.
 Install ContextPins using https://raw.githubusercontent.com/c0ntrix/contextpins/main/INSTALL.md
 ```
 
-Reopen the chat and review the ContextPins commands in `/hooks`. Start your next task normally in a project folder such as `~/my-project`. A chat started in `$HOME` itself can’t use the default inbox.
+Reopen the chat. In `/hooks`, review the seven ContextPins commands and approve them if you trust them. Then start a task as usual in a project folder such as `~/my-project`. The default inbox can’t serve a chat started in `$HOME` itself.
 
 [Manual setup](INSTALL.md#manual-setup) · [Tested versions](docs/how-it-works.md#tested-versions) · [Update or remove](INSTALL.md#update-or-remove)
 
@@ -33,9 +33,9 @@ Reopen the chat and review the ContextPins commands in `/hooks`. Start your next
 2. Run `contextpins`. Check the folder and chat. If you see a list, enter a number or paste the chat ID.
 3. Type or paste a fact. **Ctrl+D** sends it. **Ctrl+C** cancels.
 
-**Multiple chats?** In Codex, open `/status` and use the arrow keys to reach **Session**. Copy the full ID or just the `Session:` row. Paste it on the first line above your note to verify the selected chat. A mismatch sends nothing.
+**Multiple chats?** Open `/status` in Codex and use the arrow keys to reach **Session**. In `contextpins` or `contextpins --window`, paste the full ID on a line above your note. If it doesn’t match the selected chat, nothing is sent.
 
-Work and personal profiles [share an inbox](docs/how-it-works.md#what-stays-on-disk) by default. You can also [open a specific chat](docs/how-it-works.md#choose-a-turn) with `contextpins --chat SESSION_ID`.
+Work and personal profiles [share an inbox](docs/how-it-works.md#what-stays-on-disk) by default. If you [choose the recipient](docs/how-it-works.md#choose-a-turn) with `--chat SESSION_ID` or `--to TASK_ID`, every line you type becomes part of the note.
 
 If the command isn’t on your PATH, use `"$HOME/.local/bin/contextpins"`. On a Mac, try `contextpins --window` or the experimental [project toolbar action](INSTALL.md#mac-project-action).
 
