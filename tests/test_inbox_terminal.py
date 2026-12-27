@@ -79,6 +79,8 @@ class Terminal(unittest.TestCase):
             ([b"\rline two\rmore\r"], b"RESULT None"),
             ([b"\x1b[20", b"0~2\r", b"line two\r\x1b[2", b"01~"], b"REJECTED"),
             ([b"\x1b[200~2\x1b[201~\rfact\x04"], b"RESULT ('b', 'fact')"),
+            ([b"\x1b[200~2\r\n\x1b[201~\rfact\x04"], b"RESULT ('b', 'fact')"),
+            ([b"\x1b[200~2\n\n\x1b[201~"], b"REJECTED"),
             ([b"2\r\x1b[200~row 1\r", b"row 2\x1b[20", b"1~\x04"], b"RESULT ('b', 'row 1\\nrow 2')"),
             ([b"2\r\x1b[200~part\x04", b"second half\r\x1b[201~"], b"REJECTED"),
             ([b"2\r\x1b[200~part\x03", b"second half\r\x1b[201~"], b"REJECTED"),

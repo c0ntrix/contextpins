@@ -10,6 +10,7 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -273,6 +274,17 @@ class Inbox(unittest.TestCase):
                 self.assertEqual(inbox.pin(args, panel), 0)
             self.assertEqual(self.status(code), ("offered", None))
 
+        code = self.send()
+        active = self.active()
+        with (
+            patch.object(inbox, "project", side_effect=lookup),
+            patch.object(inbox, "_terminal"),
+            patch.object(inbox, "_draft", return_value="OK"),
+            patch("sys.stdout", io.StringIO()),
+        ):
+            inbox._type_note(active, self.root)
+        self.assertEqual(self.status(code), ("offered", None))
+
     def test_aliases_share_a_target_but_cannot_hide_a_nested_database(self):
         alias = self.base / "link"
         alias.symlink_to(self.root, target_is_directory=True)
@@ -321,6 +333,9 @@ class Inbox(unittest.TestCase):
             ("codex://threads/" + other, rows[1]),
             ("Session:  " + CHAT, rows[0]),
             (f"│ Session:             {other}       │", rows[1]),
+            (f"│ Session:  {other} │\r", rows[1]),
+            ("Session: " + CHAT + "\n", rows[0]),
+            (CHAT + "\r\n", rows[0]),
         ):
             keys = ("\x1b[200~" + text + "\x1b[201~\r").encode()
             with (
@@ -360,7 +375,7 @@ class Inbox(unittest.TestCase):
             inbox.pin(args, panel)
         panel.compose.assert_called_once()
 
-    def terminal(self, *args, keys, exit=0):
+    def terminal(self, *args, keys, exit=0, choice=None):
         import select
         import termios
         import time
@@ -375,6 +390,11 @@ class Inbox(unittest.TestCase):
         ) as child:
             try:
                 view = b""
+                if choice is not None:
+                    while b"Choose a chat" not in view:
+                        self.assertTrue(select.select([master], [], [], 3)[0], view)
+                        view += os.read(master, 8192)
+                    os.write(master, choice)
                 while b"Ctrl+D" not in view:
                     self.assertTrue(select.select([master], [], [], 3)[0], view)
                     view += os.read(master, 8192)
@@ -428,6 +448,112 @@ class Inbox(unittest.TestCase):
                 self.terminal(keys=f"\x1b[200~{draft}\x1b[201~\x04".encode(), exit=2)
                 self.assertEqual(self.cli("--list"), before)
                 self.assertIsNone(self.event(TOOL))
+
+    def test_wrapped_addresses_never_turn_into_notes_for_the_only_remaining_chat(self):
+        self.event(START)
+        (target,) = self.active()
+        other = "66666666-7777-8888-9999-0000b2b2b2b2"
+        for prefix in ("", "Session:  ", "codex://threads/"):
+            address = prefix + other
+            for cut in range(1, len(address)):
+                for wrap in ("\n", " │\n│  "):
+                    header = address[:cut] + wrap + address[cut:]
+                    with (
+                        self.subTest(header=header),
+                        self.assertRaisesRegex(ValueError, "Nothing sent"),
+                    ):
+                        inbox._for_selected_chat(target, header + "\nPrivate fact.")
+        for header in (
+            " " * 256 + "codex://threads/" + other,
+            "│ Session: " + " " * 256 + "codex://threads/" + other,
+            "│ Session: 666666 │",
+            "Session: 666666",
+            "Session: 666666-7777",
+            "ab123456–4321-0000-9876-123456789abc",
+            "│ Session: 666666-7777-8888-9999-0000b2b2b2b2 │",
+            f"│ Session: {CHAT} │\n│ Account: me@example.invalid │",
+            "Session: …b2b2b2b2",
+            "Session: 666666…",
+            "Session: 6666...2b2b2",
+            "Session : " + other,
+            "Session ID: " + other,
+            other[:8] + "…" + other[-8:],
+            "…" + other[-8:],
+            other[:11],
+            other[2:],
+            "12345678-9abc-4def–8888-01234567abcd",
+            "ab123456-4321-000?-9876-123456789abc",
+            "12345678-9abc-4def-8888 01234567abcd",
+            "ession: " + other,
+            "odex://threads/" + other,
+            f"│ Session: {CHAT} │\n│       │\n│ Account: me@example.invalid │",
+            "g" + other[1:],
+            "Session: g" + other[1:],
+            f"╭────────────╮\n│ Session: {other} │",
+            f"│ Model: Example │\n│ Session: {CHAT} │",
+        ):
+            with self.subTest(header=header), self.assertRaisesRegex(ValueError, "Nothing sent"):
+                inbox._for_selected_chat(target, header + "\nPrivate fact.")
+        for note in (
+            "deadbeef\nThe last green commit.",
+            "Session: local time.\nUse UTC.",
+            "Session: 5-minute timeout",
+            "Session: 2026-03-26",
+            "- test-data-file-name is outdated",
+            "Use the build with ID " + other,
+        ):
+            self.assertEqual(inbox._for_selected_chat(target, note), note)
+
+    def test_pasting_a_wrapped_address_after_choosing_another_chat_sends_nothing(self):
+        other = "66666666-7777-8888-9999-0000b2b2b2b2"
+        self.event(START)
+        self.event(START, session_id=other)
+        draft = f"│ Session:  {other[:6]} │\r│ {other[6:]} │\rFact for the other chat."
+        self.terminal(choice=b"1\r", keys=f"\x1b[200~{draft}\x1b[201~\x04".encode(), exit=2)
+        self.assertIsNone(self.event(TOOL))
+        self.assertIsNone(self.event(TOOL, session_id=other))
+
+    def test_a_paste_started_while_choosing_an_ended_task_never_becomes_shell_input(self):
+        import pty
+        import select
+        import termios
+
+        self.event(START)
+        self.event(START, session_id="parallel")
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        flags = termios.tcgetattr(slave)
+
+        def wait_for(text):
+            output = b""
+            while text not in output:
+                self.assertTrue(select.select([master], [], [], 4)[0], output)
+                output += os.read(master, 8192)
+
+        with subprocess.Popen(
+            [sys.executable, "-ISB", SCRIPT],
+            cwd=self.root,
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+        ) as child:
+            try:
+                wait_for(b"Choose a chat")
+                self.event(STOP)
+                os.write(master, b"1\r\x1b[200~partial")
+                wait_for(b"Paste interrupted")
+                os.write(master, b" remaining line\r\x1b[201~")
+                wait_for(b"Nothing sent")
+                self.assertEqual(child.wait(timeout=3), 2)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+        self.assertEqual(termios.tcgetattr(slave), flags)
+        os.write(master, b"sentinel\r")
+        self.assertTrue(select.select([slave], [], [], 1)[0])
+        self.assertEqual(os.read(slave, 1024), b"sentinel\n")
+        self.assertIsNone(self.event(TOOL, session_id="parallel"))
 
     def test_explicit_targets_keep_uuid_text_and_show_the_chat_on_receipts(self):
         self.event(START)
@@ -507,12 +633,50 @@ class Inbox(unittest.TestCase):
             ["Session: local time.\nThe test runs for an hour."],
         )
 
+    def test_terminal_checks_room_and_task_after_selection_before_collecting_a_draft(self):
+        self.event(START)
+        self.event(START, session_id="parallel")
+        rows = self.active()
+        inbox._save(self.root, rows[0], "a" * 2046)
+        with (
+            patch.object(inbox, "_terminal"),
+            patch.object(inbox, "_choose", return_value=rows[0]),
+            patch.object(inbox, "_draft", return_value="OK") as draft,
+            patch("sys.stdout", io.StringIO()) as output,
+        ):
+            self.assertEqual(inbox._type_note(rows, self.root), (rows[0], "OK"))
+            self.assertIn("2 UTF-8 bytes left", output.getvalue())
+            inbox._save(self.root, rows[0], "OK")
+            with self.assertRaisesRegex(ValueError, "waiting"):
+                inbox._type_note(rows, self.root)
+            self.event(TOOL)
+            inbox._save(self.root, rows[0], "<" * 632)
+            with self.assertRaisesRegex(ValueError, "waiting"):
+                inbox._type_note(rows, self.root)
+            self.event(TOOL)
+            for _ in range(4):
+                inbox._save(self.root, rows[0], "a")
+            with self.assertRaisesRegex(ValueError, f"Four notes.*{rows[0]['code']}.*--list"):
+                inbox._type_note(rows, self.root)
+            self.event(STOP)
+            with self.assertRaisesRegex(ValueError, "ended"):
+                inbox._type_note(rows, self.root)
+            draft.assert_called_once()
+
+    def test_git_managed_home_explains_why_an_outside_inbox_was_refused(self):
+        (self.base / ".git").mkdir()
+        with self.assertRaisesRegex(ValueError, "outside any Git"):
+            self.event(START)
+        self.assertFalse(self.db.exists())
+
     def test_piped_receipt_does_not_hide_the_target_or_capture_the_draft(self):
         import termios
 
         self.event(START)
         slave, receipt = self.terminal("--chat", CHAT, keys=b"A typed fact.\x04")
         self.assertIn(b"Waiting", receipt)
+        code = receipt.split()[1]
+        self.assertIn(b" --list " + code, receipt)
         self.assertNotIn(b"A typed fact", receipt)
         self.assertNotIn(b"\x1b", receipt)
         self.assertIn("A typed fact.", self.event(TOOL)["hookSpecificOutput"]["additionalContext"])
@@ -570,7 +734,9 @@ class Inbox(unittest.TestCase):
             self.assertIs(choose(b"1\x7f2\n"), rows[1])
             self.assertIsNone(choose(b"\n"))
             self.assertIsNone(choose(b"\x04"))
-            for invalid in (b"0", b"03", b"3", b"x", b"-1"):
+            with self.assertRaisesRegex(ValueError, "1 to 2"):
+                choose(b"3\r")
+            for invalid in (b"0", b"03", b"x", b"-1"):
                 with self.assertRaises(ValueError):
                     choose(invalid + b"\r")
         self.assertIn("/status", output.getvalue())
@@ -941,6 +1107,30 @@ class Inbox(unittest.TestCase):
         self.event(START)
         self.assertEqual(self.db.stat().st_mode & 0o077, 0)
         self.assertEqual(self.home.stat().st_mode & 0o077, 0)
+
+    def test_idle_tool_still_cleans_stale_turns_only_on_an_eligible_event(self):
+        payload = dict(hook_event_name=TOOL, session_id=CHAT, turn_id=TURN)
+        with patch.object(inbox.time, "time", return_value=100):
+            self.event(START)
+        with closing(sqlite3.connect(self.db)) as db:
+            self.cli("hook", TOOL, data=json.dumps({**payload, "agent_id": "child"}).encode())
+            self.assertEqual(db.execute("SELECT phase FROM turns").fetchall(), [("active",)])
+            self.assertEqual(self.cli("hook", TOOL, data=json.dumps(payload).encode()), "")
+            self.assertEqual(db.execute("SELECT phase FROM turns").fetchall(), [])
+
+    def test_hook_uses_the_literal_private_directory_and_rejects_a_final_link(self):
+        state = self.base / "notes ?mode=ro#%2F"
+        payload = json.dumps(dict(hook_event_name=TOOL, session_id=CHAT, turn_id=TURN)).encode()
+        with patch.dict(os.environ, CONTEXTPINS_HOME=str(state)):
+            self.send("Literal path")
+            self.assertIn("Literal path", self.cli("hook", TOOL, data=payload))
+            self.assertEqual(self.cli("hook", TOOL, data=payload), "")
+        alias = self.base / "alias"
+        alias.symlink_to(state, target_is_directory=True)
+        for ending in ("/", "/."):
+            with patch.dict(os.environ, CONTEXTPINS_HOME=str(alias) + ending):
+                with self.assertRaisesRegex(ValueError, "mode 700"):
+                    inbox._database(self.root, create=False)
 
     def test_busy_db_skips_tool_and_preserves_a_waiting_note(self):
         code = self.send()

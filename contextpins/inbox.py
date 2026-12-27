@@ -45,7 +45,6 @@ import sqlite3
 import stat
 import time
 from contextlib import closing, contextmanager
-from pathlib import Path
 
 EVENTS = (
     "PreModelRequest",
@@ -59,10 +58,10 @@ EVENTS = (
 TURN_TTL = 24 * 3600
 NOTE_TTL = 3600
 MAX_NOTE = 2048
+MAX_CONTEXT = 4096
 MAX_PENDING = 4
 CHAT_ID = r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"
 CHAT_LINK = "codex://threads/"
-# Allow a pasted /status row in addition to the 2 KiB note body.
 # Allow a padded /status row, frame and newline outside the note budget.
 CHAT_HEADER_BYTES = 256
 # The installed command and hook can be different versions. Keep the
@@ -81,69 +80,80 @@ def _key(*parts):
 
 def project(path):
     """Distinguish worktrees, including a replacement directory at the same path."""
-    root = Path(path)
-    if not root.is_absolute():
+    if not os.path.isabs(path):
         raise ValueError("A project needs an absolute path.")
-    root = root.resolve(strict=True)
     if sys.platform == "darwin":
         # resolve() keeps the caller's spelling on case-insensitive APFS.
         # Ask the filesystem for the actual path, preserving distinct
         # names on case-sensitive volumes and handling Unicode aliases.
         import fcntl
 
-        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
         try:
             name = fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024)).split(b"\0", 1)[0]
-            root, s = Path(os.fsdecode(name)), os.fstat(fd)
+            root, s = os.fsdecode(name), os.fstat(fd)
         finally:
             os.close(fd)
     else:
+        from pathlib import Path
+
+        root = Path(path).resolve(strict=True)
         s = root.stat()
     if not stat.S_ISDIR(s.st_mode):
         raise ValueError("Run ContextPins in the project folder.")
     return _key(str(root), s.st_dev, s.st_ino)
 
 
-def _inside_project(root, parents):
-    # Check aliases by device and inode with only one lookup of the project.
-    project_stat = os.stat(root)
-    for parent in parents:
+def _state_directory(root):
+    custom = os.environ.get("CONTEXTPINS_HOME")
+    base = custom or os.path.join(os.environ.get("HOME", "~"), ".local/state/contextpins")
+    if not os.path.isabs(base) or base != os.path.normpath(base):
+        # Remove trailing separators before lstat, without collapsing symlink/..
+        from pathlib import Path
+
+        base = str(Path(base).expanduser())
+    invalid = "Run in the task folder. CONTEXTPINS_HOME must be absolute and outside the project."
+    if not os.path.isabs(base):
+        raise ValueError(invalid)
+    # Check aliases by device and inode, including worktrees and symlinked parents.
+    project_stat = os.stat(root) if root is not None else None
+    parent = os.path.realpath(base)
+    while True:
         try:
-            info = parent.stat()
+            if project_stat and os.path.samestat(os.stat(parent), project_stat):
+                if not custom:
+                    raise ValueError(
+                        "Open Codex and contextpins in the same project folder. "
+                        "This folder contains the inbox."
+                    )
+                raise ValueError(invalid)
+            os.stat(os.path.join(parent, ".git"))
         except FileNotFoundError:
-            continue
-        if os.path.samestat(info, project_stat):
-            return True
-    return False
+            pass
+        else:
+            raise ValueError(
+                "Keep CONTEXTPINS_HOME outside any Git checkout, including a Git-managed home."
+            )
+        above = os.path.dirname(parent)
+        if above == parent:
+            return base
+        parent = above
 
 
 def _database(root, *, create):
-    base = Path(os.environ.get("CONTEXTPINS_HOME") or Path.home() / ".local/state/contextpins")
-    base = base.expanduser()
-    real = base.resolve()
-    parents = (real, *real.parents)
-    in_project = root is not None and _inside_project(root, parents)
-    in_git = any((p / ".git").exists() for p in parents)
-    if in_project and not os.environ.get("CONTEXTPINS_HOME"):
-        raise ValueError(
-            "Open Codex and contextpins in the same project folder. This folder contains the inbox."
-        )
-    if not base.is_absolute() or in_project or in_git:
-        raise ValueError(
-            "Run in the task folder. CONTEXTPINS_HOME must be absolute and outside the project."
-        )
-    path = base / "inbox.sqlite3"
+    base = _state_directory(root)
+    path = os.path.join(base, "inbox.sqlite3")
     if create:
-        base.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.makedirs(base, mode=0o700, exist_ok=True)
     try:
-        s = base.lstat()
+        s = os.lstat(base)
     except FileNotFoundError:
         if not create:
             return None
         raise
     if not stat.S_ISDIR(s.st_mode) or s.st_uid != os.getuid() or s.st_mode & 0o077:
         raise ValueError("Use a private ContextPins directory you own (mode 700).")
-    if create and not path.exists():
+    if create and not os.path.exists(path):
         try:
             fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
         except FileExistsError:
@@ -151,7 +161,7 @@ def _database(root, *, create):
         else:
             os.close(fd)
     try:
-        s = path.lstat()
+        s = os.lstat(path)
     except FileNotFoundError:
         if not create:
             return None
@@ -161,6 +171,15 @@ def _database(root, *, create):
     # Another process may have created the empty file but not registered a
     # turn yet. Only a sampling request can initialize its tables.
     return path if create or s.st_size else None
+
+
+def _connect(path, timeout):
+    # Keep SQLite in read/write mode without letting a path supply URI options.
+    if not path.isascii() or any(ch in path for ch in "?#%"):
+        from urllib.parse import quote_from_bytes
+
+        path = quote_from_bytes(os.fsencode(path))
+    return sqlite3.connect("file://" + path + "?mode=rw", uri=True, timeout=timeout)
 
 
 def _expire(db):
@@ -175,7 +194,7 @@ def _transaction(root, *, create=True, timeout=0.4):
     if path is None:
         yield None
         return
-    with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=timeout)) as db, db:
+    with closing(_connect(path, timeout)) as db, db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA secure_delete = ON")
         db.execute("PRAGMA foreign_keys = ON")
@@ -336,6 +355,16 @@ def hook(event, payload):
         return
 
 
+# A hook starts a new Python process for each event. Only the interactive
+# command needs the editor and its imports on every platform.
+if _direct_hook:
+    hook(sys.argv[2], _payload)
+    sys.exit(0)
+
+
+from pathlib import Path
+
+
 def _active(db, folder):
     return db.execute(
         "SELECT * FROM turns WHERE project = ? AND phase = 'active' ORDER BY started, rowid", (folder,)
@@ -383,46 +412,69 @@ def _clean(text):
     return text
 
 
-def _save(root, selected, text):
-    body = _clean(text)
+@contextmanager
+def _selected_turn(root, selected):
+    # A slow filesystem lookup must leave the inbox free for the next tool result.
+    folder = project(root)
     with _transaction(root, create=False) as db:
         if db is not None and any(
             row["id"] == selected["id"] and row["code"] == selected["code"]
-            for row in _active(db, project(root))
+            for row in _active(db, folder)
         ):
-            return _enqueue(db, selected, body)
+            yield db
+            return
+    # Let expiry and deletion commit even if this turn is no longer active.
     raise ValueError("That turn ended, was interrupted or the folder changed. Nothing sent.")
+
+
+def _room(db, selected):
+    pending = [
+        row["body"]
+        for row in db.execute(
+            "SELECT body FROM pins WHERE target = ? AND state = 'waiting'", (selected["id"],)
+        )
+    ]
+    if len(pending) >= MAX_PENDING:
+        raise DraftError(
+            f"Four notes are waiting for task {selected['code']}. "
+            "Use contextpins --list to find one to withdraw, or wait for a tool result."
+        )
+    remaining = MAX_NOTE - sum(len(text.encode()) for text in pending)
+    # Reserve the JSON wrapper for one more note. Its text may need escaping too.
+    remaining = min(remaining, MAX_CONTEXT - len(_context([*pending, ""]).encode()))
+    if remaining <= 0:
+        raise DraftError(
+            f"No room left for task {selected['code']}. "
+            "Run contextpins --list to see waiting notes or wait for a tool result."
+        )
+    return pending, remaining
 
 
 def _expires(created, started):
     return min(created + NOTE_TTL, started + TURN_TTL)
 
 
-def _enqueue(db, selected, body):
-    target = selected["id"]
-    pending = db.execute(
-        "SELECT body FROM pins WHERE target = ? AND state = 'waiting'", (target,)
-    ).fetchall()
-    if len(pending) >= MAX_PENDING:
-        raise DraftError("Four notes are waiting. Withdraw one or wait for a tool result.")
-    remaining = MAX_NOTE - sum(len(r["body"].encode()) for r in pending)
-    if len(body.encode()) > remaining:
-        raise DraftError(
-            f"Only {remaining} UTF-8 bytes left for this turn. Shorten this note, withdraw a "
-            "waiting note or wait for a tool result."
+def _save(root, selected, text):
+    body = _clean(text)
+    with _selected_turn(root, selected) as db:
+        pending, remaining = _room(db, selected)
+        if len(body.encode()) > remaining:
+            raise DraftError(
+                f"Only {remaining} UTF-8 bytes left for this turn. Shorten this note, withdraw a "
+                "waiting note or wait for a tool result."
+            )
+        if len(_context([*pending, body]).encode()) > MAX_CONTEXT:
+            raise DraftError("The quoted notes are too long. Shorten this note or withdraw another.")
+        created = int(time.time())
+        expires = _expires(created, selected["started"])
+        if created >= expires:
+            raise ValueError("This turn’s inbox closed after 24 hours. Nothing sent.")
+        code = os.urandom(4).hex()
+        db.execute(
+            "INSERT INTO pins VALUES (?, ?, ?, 'waiting', ?)",
+            (code, selected["id"], created, body),
         )
-    if len(_context([r["body"] for r in pending] + [body]).encode()) > 4096:
-        raise DraftError("The quoted notes are too long. Shorten this note or withdraw another.")
-    created = int(time.time())
-    expires = _expires(created, selected["started"])
-    if created >= expires:
-        raise ValueError("This turn’s inbox closed after 24 hours. Nothing sent.")
-    code = os.urandom(4).hex()
-    db.execute(
-        "INSERT INTO pins VALUES (?, ?, ?, 'waiting', ?)",
-        (code, target, created, body),
-    )
-    return code, expires
+        return code, expires
 
 
 def _list(root, note=None):
@@ -600,7 +652,7 @@ def _prompt_output():
     raise ValueError("Keep stdout or stderr attached to a terminal for interactive entry.")
 
 
-def _terminal_chunks(fd, choosing, limit):
+def _terminal_chunks(fd, choosing, limit, *, draining=False):
     """Yield typed keys and complete, validated pastes. Never edit a partial paste."""
     import codecs
     import select
@@ -609,7 +661,13 @@ def _terminal_chunks(fd, choosing, limit):
     begin, end = "\x1b[200~", "\x1b[201~"
     pending = ""
     paste = overflow = interrupted = False
+    deadline = time.monotonic() + 0.4 if draining else None
     while True:
+        # Give unbracketed input a short grace period on cancellation.
+        # Once a paste starts, its end marker takes priority over the clock.
+        if draining and not paste:
+            if time.monotonic() >= deadline or not select.select([fd], [], [], 0.10)[0]:
+                return
         if paste and not interrupted and not select.select([fd], [], [], 1.5)[0]:
             # The next bytes still belong to this paste. Returning now could
             # send a delayed second line to the user's shell.
@@ -618,7 +676,11 @@ def _terminal_chunks(fd, choosing, limit):
         # Leave the first bytes of a rapidly typed note for the second prompt.
         chunk = os.read(fd, 1 if choosing and not interrupted else 4096)
         if interrupted and chunk == b"\x03":
+            if draining:
+                return
             raise KeyboardInterrupt
+        if not chunk and draining:
+            return
         if not chunk:
             raise ValueError("The terminal closed. Nothing sent.")
         pending += decode(chunk)
@@ -630,12 +692,20 @@ def _terminal_chunks(fd, choosing, limit):
                         overflow = True
                         pending = pending[-len(end) :]  # Keep draining until the end marker.
                     break
+                if draining:
+                    pending = tail
+                    paste = overflow = interrupted = False
+                    continue
                 if interrupted:
                     raise ValueError("Incomplete paste discarded. Nothing sent.")
                 if overflow or len(text) > limit + 1:
-                    raise ValueError(f"Use at most {limit} UTF-8 bytes.")
-                if choosing and ("\n" in text or "\r" in text):
-                    raise ValueError("Use a single line here. Nothing sent.")
+                    raise ValueError(f"Use at most {min(limit, MAX_NOTE)} UTF-8 bytes.")
+                if choosing:
+                    # Selecting a whole row can include its line ending. Still
+                    # require Enter after the paste to confirm the selection.
+                    text = re.sub(r"(?:\r\n|\r|\n)\Z", "", text)
+                    if "\n" in text or "\r" in text:
+                        raise ValueError("Use a single line here. Nothing sent.")
                 if any(ch != "\r" and not _printable(ch) for ch in text):
                     raise ValueError("Remove control characters from the paste. Nothing sent.")
             elif not marker:
@@ -700,7 +770,7 @@ def _draft(fd, *, choosing=False, limit=MAX_NOTE):
             if not _printable(ch):
                 error = "Use printable UTF-8 text."
             elif len(draft) >= limit + 1:
-                error = f"Use at most {limit} UTF-8 bytes."
+                error = f"Use at most {min(limit, MAX_NOTE)} UTF-8 bytes."
             else:
                 draft += ch
                 echo.append(ch)
@@ -710,14 +780,8 @@ def _draft(fd, *, choosing=False, limit=MAX_NOTE):
 
 
 def _drain_cancelled_input(fd):
-    # Older terminals may deliver a multiline paste across several writes
-    # without brackets. Allow a short gap before returning to the shell.
-    import select
-
-    deadline = time.monotonic() + 0.4
-    while time.monotonic() < deadline and select.select([fd], [], [], 0.10)[0]:
-        if not os.read(fd, 4096):
-            break
+    for _ in _terminal_chunks(fd, choosing=False, limit=MAX_NOTE, draining=True):
+        pass
 
 
 @contextmanager
@@ -757,6 +821,13 @@ def _type_note(active, root=None, *, confirm_chat=False):
         if target is None:
             _drain_cancelled_input(fd)
             return None
+        if root is not None:
+            # The picker can stay open while a task finishes or another
+            # terminal fills its inbox. The final check happens inside _save.
+            with _selected_turn(root, target) as db:
+                _, remaining = _room(db, target)
+            if remaining < MAX_NOTE:
+                print(f"Up to {remaining} UTF-8 bytes left for this task.")
         print(_describe(target))
         if confirm_chat:
             print("Optional first line: this chat’s full ID or link.")
@@ -767,20 +838,51 @@ def _type_note(active, root=None, *, confirm_chat=False):
 def _reference(line):
     # /status displays the full ID in a padded "Session:" row.
     row = line.strip().strip("│|").strip()
-    return re.sub(r"^Session:\s*", "", row, flags=re.IGNORECASE)
+    return re.sub(r"^Session(?:\s+ID)?\s*:\s*", "", row, flags=re.IGNORECASE)
+
+
+def _looks_addressed(text, first, ref):
+    """Recognize damaged addresses for rejection only. Never repair or route one."""
+    if ref != first.strip() and (
+        re.match(r"[0-9a-f]{7,}|[0-9a-f]*(?:-[0-9a-f]{4})*(?:…|\.{3}|$)", ref, re.I)
+        or re.match(r"[│|]\s*Session(?:\s+ID)?\s*:", first, re.I)
+    ):
+        return True
+    if re.match(r"[0-9a-f]{7,}-(?:[0-9a-f]{3,}-|[0-9a-f-]*$)", ref, re.I):
+        return True
+    if len(ref) >= 5 and re.fullmatch(r"[0-9a-f-]*(?:…|\.{3})[0-9a-f-]*", ref, re.I):
+        return True
+    # The selection may start partway through "Session:" or the link prefix.
+    suffix = re.search(CHAT_ID + "$", ref, re.I)
+    if suffix:
+        prefix = ref[: suffix.start()].strip().lower()
+        if CHAT_LINK.endswith(prefix) or "session:".endswith(prefix):
+            return True
+    # Narrow terminals can wrap an ID, a link or even the Session label.
+    # A bare commit hash and ordinary text like "Session: local time" are notes.
+    # An intact 4-4-12 tail can follow up to 14 damaged characters (8-4-).
+    compact = re.sub(r"[\s│|]+", "", text)[:CHAT_HEADER_BYTES]
+    return bool(
+        re.match(
+            r"(?:session(?:id)?:)?(?:codex:/|.{0,14}(?:[0-9a-f]{4}-){2}[0-9a-f]{12})",
+            compact,
+            re.I,
+        )
+    )
 
 
 def _for_selected_chat(target, text):
     # A picker can disappear if another chat ends. An address confirms
     # the selected chat. It must never silently select a different one.
-    first, _, body = text.lstrip().partition("\n")
+    text_start = text.lstrip()
+    first, _, body = text_start.partition("\n")
     ref = _reference(first)
-    # A row copied from /status can wrap or be cut short. Leave ordinary
-    # text like "Session: local time" and bare commit hashes alone.
-    labeled = ref != first.strip() and (not ref or re.match(r"[0-9a-f]{7,}", ref, re.I))
-    uuid_like = re.match(r"[0-9a-f]{7,}-[0-9a-f]{3,}(?:-|$)", ref, re.I)
-    if not (labeled or uuid_like or ref.lower().startswith("codex:/")):
+    if re.search(r"^[ \t]*[│|][ \t]*Session(?:[ \t]+ID)?[ \t]*:", body, re.I | re.M):
+        raise ValueError("Copy only the Session row from /status. Nothing sent.")
+    if not _looks_addressed(text_start, first, ref):
         return text
+    if re.search(r"^[ \t]*[│|][ \t]*[\w -]+:", body, re.M):
+        raise ValueError("Copy only the Session row from /status. Nothing sent.")
     try:
         _chat([target], ref)
     except ValueError:
@@ -814,6 +916,8 @@ def _choose(active, fd):
     print("Choose a chat by number or paste its full ID or link. Enter alone cancels.", flush=True)
     index = _draft(fd, choosing=True).strip()
     if index and index not in choices:
+        if index.isdecimal():
+            raise ValueError(f"Choose a number from 1 to {len(choices)}. Nothing sent.")
         return _chat(active, _reference(index))
     return choices.get(index)
 
@@ -841,8 +945,8 @@ def pin(args, panel=None):
             raise ValueError(f"That task is no longer active here. Check {_command()} --list.")
     if not active:
         raise ValueError(
-            "No active turn here. Check /hooks in Codex and run contextpins in the folder "
-            "where the task started. Hooks must be enabled before the first prompt."
+            "No active turn here. Check /hooks in Codex before the first prompt. "
+            "Run contextpins in the task folder with the same inbox (CONTEXTPINS_HOME)."
         )
     confirm = args.to is None and args.chat is None
     if panel is not None:
@@ -895,6 +999,7 @@ def pin(args, panel=None):
             f"Waiting  {code}  ·  next tool result in task {target['code']}  ·  chat …{target['suffix']}"
         )
         print(f"Expires by {_when(expires)} local or sooner if the turn ends.")
+        print(f"Check         {command} --list {code}")
         print(f"Withdraw      {command} --withdraw {code}")
         print(f"Same task     {command}{window} --to {target['code']}")
         return 0
@@ -940,7 +1045,5 @@ def main(*, full=False):
         return 2
 
 
-if _direct_hook:
-    hook(sys.argv[2], _payload)
-elif __name__ == "__main__":
+if __name__ == "__main__":
     sys.exit(main())
