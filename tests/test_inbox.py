@@ -53,7 +53,7 @@ class Inbox(unittest.TestCase):
     def send(self, body="All dates are UTC."):
         self.event(START)
         (target,) = self.active()
-        return inbox._save(self.root, target, body)
+        return inbox._save(self.root, target, body)[0]
 
     def cli(self, *args, data=b"", exit=0, script=SCRIPT):
         result = subprocess.run(
@@ -110,7 +110,7 @@ class Inbox(unittest.TestCase):
                 before, after = f"turn{i}", f"next{i}"
                 self.event(START, turn_id=before)
                 (target,) = self.active()
-                code = inbox._save(self.root, target, "A waiting fact")
+                code, _ = inbox._save(self.root, target, "A waiting fact")
                 self.event(event, turn_id={START: after, END: None}.get(event, before))
                 self.assertEqual(self.status(code), ("expired", None))
                 self.event(START, turn_id=after)
@@ -145,6 +145,12 @@ class Inbox(unittest.TestCase):
         self.assertEqual(content.count("\n"), 1)
         self.assertEqual(json.loads(content.split("\n")[1])["untrusted_text"], bodies)
         self.assertNotIn("UTC", self.cli("--list"))
+
+    def test_default_home_folder_points_to_the_project_without_creating_an_inbox(self):
+        with patch.dict(os.environ, CONTEXTPINS_HOME=""):
+            with self.assertRaisesRegex(ValueError, "Codex.*contextpins.*project folder"):
+                inbox._database(self.base, create=False)
+        self.assertFalse((self.base / ".local").exists())
 
     def test_text_validation_and_queue_bound(self):
         self.event(START)
@@ -199,6 +205,72 @@ class Inbox(unittest.TestCase):
         self.event(START)
         self.assertIsNone(self.event(TOOL))
 
+    def test_unusable_project_on_resampling_closes_only_the_matching_target(self):
+        self.event(START, session_id="parallel")
+        (other,) = self.active()
+        for turn, folder in (("missing", self.base / "gone"), ("contains-state", self.base)):
+            with self.subTest(turn=turn):
+                self.event(START, turn_id=turn)
+                _, target = self.active()
+                code, _ = inbox._save(self.root, target, "A fact for the original folder")
+                payload = dict(
+                    hook_event_name=START,
+                    session_id=CHAT,
+                    thread_id=CHAT,
+                    turn_id=turn,
+                    kind="sampling",
+                    cwd=str(folder),
+                )
+                self.assertEqual(self.cli("hook", START, data=json.dumps(payload).encode()), "")
+                self.assertIsNone(self.event(TOOL, turn_id=turn))
+                self.assertEqual(self.status(code), ("expired", None))
+                self.event(START, turn_id=turn)
+                self.assertEqual(self.active(), [other])
+
+    def test_unusable_successor_retires_a_missed_close_without_opening_a_target(self):
+        gone = str(self.base / "gone")
+        with self.assertRaises(FileNotFoundError):
+            self.event(START, turn_id="unknown", cwd=gone)
+        self.assertFalse(self.home.exists())
+
+        code = self.send("A fact for the old turn")
+        self.event(START, session_id="parallel")
+        original, other = self.active()
+        with self.assertRaises(FileNotFoundError):
+            self.event(START, turn_id="successor", cwd=gone)
+        self.assertEqual(self.active(), [other])
+        self.assertEqual(self.status(code), ("expired", None))
+        self.assertIsNone(self.event(TOOL))
+        with inbox._transaction(self.root) as db:
+            ids = {row["id"] for row in db.execute("SELECT id FROM turns")}
+            self.assertEqual(ids, {original["id"], other["id"]})
+
+        self.event(START, turn_id="successor")
+        _, successor = self.active()
+        with self.assertRaises(ValueError):
+            self.event(START, cwd=str(self.base))  # Replay of the closed original turn.
+        self.assertEqual(self.active(), [other, successor])
+
+    def test_listing_and_initial_selection_leave_the_inbox_free_during_folder_lookup(self):
+        project = inbox.project
+
+        def lookup(root):
+            self.assertIsNotNone(self.event(TOOL))
+            return project(root)
+
+        panel = Mock()
+        panel.compose.return_value = None
+        for listing in (True, None):
+            code = self.send()
+            args = Mock(list=listing, withdraw=None, to=None)
+            with (
+                patch.object(inbox.Path, "cwd", return_value=self.root),
+                patch.object(inbox, "project", side_effect=lookup),
+                patch("sys.stdout", io.StringIO()),
+            ):
+                self.assertEqual(inbox.pin(args, panel), 0)
+            self.assertEqual(self.status(code), ("offered", None))
+
     def test_aliases_share_a_target_but_cannot_hide_a_nested_database(self):
         alias = self.base / "link"
         alias.symlink_to(self.root, target_is_directory=True)
@@ -223,7 +295,7 @@ class Inbox(unittest.TestCase):
         for error in (sqlite3.OperationalError("locked"), OSError("moved"), ValueError("ended")):
             panel = Mock()
             panel.compose.return_value = (selected, "A draft")
-            args = Mock(list=False, to=None, withdraw=None)
+            args = Mock(list=None, to=None, withdraw=None)
             with (
                 patch.object(inbox.Path, "cwd", return_value=self.root),
                 patch.object(inbox, "_save", side_effect=error) as save,
@@ -241,16 +313,19 @@ class Inbox(unittest.TestCase):
         self.event(START, session_id="second-session")
         rows = self.active()
         output = io.StringIO()
+
+        def choose(keys):
+            with patch.object(os, "read", side_effect=[bytes([key]) for key in keys]):
+                return inbox._choose(rows, 0)
+
         with patch.object(sys, "stdout", output):
-            with patch("builtins.input", return_value="2"):
-                self.assertIs(inbox._choose(rows), rows[1])
-            with patch("builtins.input", return_value=""):
-                self.assertIsNone(inbox._choose(rows))
-            with patch("builtins.input", side_effect=EOFError):
-                self.assertIsNone(inbox._choose(rows))
-            for invalid in ("0", "03", "3", "x", "-1"):
-                with patch("builtins.input", return_value=invalid), self.assertRaises(ValueError):
-                    inbox._choose(rows)
+            self.assertIs(choose(b"2\r"), rows[1])
+            self.assertIs(choose(b"1\x7f2\n"), rows[1])
+            self.assertIsNone(choose(b"\n"))
+            self.assertIsNone(choose(b"\x04"))
+            for invalid in (b"0", b"03", b"3", b"x", b"-1"):
+                with self.assertRaises(ValueError):
+                    choose(invalid + b"\r")
         self.assertIn("/status", output.getvalue())
         for row in rows:
             self.assertIn(row["code"], output.getvalue())
@@ -345,6 +420,17 @@ class Inbox(unittest.TestCase):
         self.assertIsNotNone(self.event(TOOL))
         self.assertNotIn(b"An intervening steer", self.db.read_bytes())
 
+    def test_non_start_events_do_not_initialize_an_empty_file(self):
+        self.home.mkdir(mode=0o700)
+        self.db.touch(mode=0o600)
+        for event in (TOOL, STOP, CANCEL, END, "UserPromptSubmit"):
+            self.assertIsNone(self.event(event))
+            self.assertEqual(self.db.stat().st_size, 0)
+        self.assertIn("No active turns", self.cli("--list"))
+        self.assertEqual(self.db.stat().st_size, 0)
+        self.event(START)
+        self.assertEqual(len(self.active()), 1)
+
     def test_only_a_model_request_can_create_hook_state(self):
         self.assertIsNone(self.event("UserPromptSubmit", prompt="Blocked by a quota check"))
         for entry in (SCRIPT, ROOT / "run"):
@@ -375,6 +461,62 @@ class Inbox(unittest.TestCase):
         self.assertEqual(self.status(old)[0], "waiting")
         self.assertEqual(self.status(new)[0], "waiting")
 
+    def test_receipt_shows_earlier_turn_cutoff_and_exact_task(self):
+        with patch.object(inbox.time, "time", return_value=100):
+            self.event(START)
+            (row,) = self.active()
+        panel = Mock()
+        panel.compose.return_value = (row, "UTC")
+        args = Mock(list=None, withdraw=None, to=row["code"])
+        with (
+            patch.object(inbox.time, "time", return_value=100 + inbox.TURN_TTL - 60),
+            patch.object(inbox.Path, "cwd", return_value=self.root),
+            patch("sys.stdout", io.StringIO()) as receipt,
+        ):
+            self.assertEqual(inbox.pin(args, panel), 0)
+            self.assertIn(inbox._when(100), inbox._describe(row))
+            self.assertIn(inbox._when(100 + inbox.TURN_TTL), receipt.getvalue())
+            self.assertIn("--window --to " + row["code"], receipt.getvalue())
+        with patch.object(inbox.time, "time", return_value=100 + inbox.TURN_TTL):
+            self.assertIsNone(self.event(TOOL))
+
+    def test_panel_edits_a_draft_only_for_the_original_turn(self):
+        self.send("a" * 2000)
+        self.event(START, session_id="parallel")
+        first, _ = self.active()
+        panel = Mock()
+        panel.compose.side_effect = [(first, "b" * 49), (first, "shorter")]
+        args = Mock(list=None, withdraw=None, to=None)
+        with (
+            patch.object(inbox.Path, "cwd", return_value=self.root),
+            patch("sys.stdout", io.StringIO()),
+        ):
+            self.assertEqual(inbox.pin(args, panel), 0)
+        self.assertEqual(panel.compose.call_count, 2)
+        retry = panel.compose.call_args
+        self.assertEqual(retry.args[1], [first])
+        self.assertEqual(retry.kwargs["revise"], "b" * 49)
+        self.assertIn("48 UTF-8 bytes", retry.kwargs["reason"])
+        self.assertIsNone(self.event(TOOL, session_id="parallel"))
+        body = self.event(TOOL)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("shorter", body)
+        self.assertNotIn("b" * 49, body)
+        panel.recover.assert_not_called()
+
+    def test_exact_task_option_never_falls_back_to_the_lone_remaining_chat(self):
+        self.event(START)
+        (original,) = self.active()
+        self.event(START, session_id="parallel")
+        self.event(STOP)
+        for option in ([], ["--window"]):
+            failure = self.cli(
+                "--to", original["code"], *option, script=ROOT / "run", exit=2, data=b"wrong chat"
+            )
+            self.assertIn("no longer active", failure)
+        self.assertIsNone(self.event(TOOL, session_id="parallel"))
+        for option in (["--list"], ["--withdraw", "bad"]):
+            self.assertIn("only be used", self.cli("--window", *option, script=ROOT / "run", exit=2))
+
     def test_expiry_survives_late_withdrawal(self):
         with patch.object(inbox.time, "time", return_value=100):
             code = self.send("expired text")
@@ -393,6 +535,20 @@ class Inbox(unittest.TestCase):
         lines = self.cli_output().splitlines()
         self.assertEqual(sum("Offered" in line for line in lines), 20)
         self.assertTrue(any("Waiting" in line and code in line for line in lines))
+        self.assertIsNotNone(self.event(TOOL))
+        self.assertNotIn(code, self.cli_output())
+        receipt = self.cli("--list", code).splitlines()
+        self.assertEqual(len(receipt), 1)
+        self.assertIn("Offered", receipt[0])
+        self.assertIn(code, receipt[0])
+        self.assertNotIn("UTC", receipt[0])
+        self.assertIn("already offered", self.cli("--withdraw", code, exit=2))
+        self.assertIn("only once", self.cli("--list", "--list", code, exit=2))
+        other = self.base / "different"
+        other.mkdir()
+        with self.assertRaisesRegex(ValueError, "No note"):
+            inbox._list(other, code)
+        self.assertIn("No note", self.cli("--list", "", exit=2))
 
     def test_broken_output_is_quiet_and_never_retried(self):
         code = self.send("At most once")

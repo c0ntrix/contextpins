@@ -13,8 +13,8 @@ def _show(root, active, **extra):
     project = "".join(c if c.isprintable() else "?" for c in root.name) or "Current project"
     tasks = []
     for row in active:
-        stamp = time.strftime("%H:%M:%S", time.localtime(row["started"]))
-        label = f"Chat …{row['suffix']}    ·    started {stamp}"
+        stamp = time.strftime("%m-%d %H:%M", time.localtime(row["started"]))
+        label = f"Chat …{row['suffix']}    ·    {stamp}"
         if len(active) > 1:
             label += f"    ·    {row['code']}"
         tasks.append({"label": label})
@@ -36,10 +36,10 @@ def recover(root, target, text, reason, *, confirmed=True):
     _show(root, [target], draft=text, reason=reason, confirmed=confirmed)
 
 
-def compose(root, active):
+def compose(root, active, *, revise=None, reason=None):
     from .inbox import MAX_NOTE
 
-    reply = _show(root, active, maxBytes=MAX_NOTE)
+    reply = _show(root, active, maxBytes=MAX_NOTE, revise=revise, reason=reason)
     try:
         answer = json.loads(reply)
         if answer is None:

@@ -4,7 +4,7 @@ ObjC.import("AppKit");
 function build(project, tasks) {
     const alert = $.NSAlert.alloc.init;
     alert.messageText = "Add a note to Codex";
-    alert.informativeText = "This note waits for the next supported tool result. It expires after an hour or when the turn ends.";
+    alert.informativeText = "Share a fact with the next supported tool result. A note waits up to an hour and expires when the turn ends.";
     const icon = $.NSImage.imageWithSystemSymbolNameAccessibilityDescription("pin.fill", "ContextPins");
     if (icon) alert.icon = icon;
     const add = alert.addButtonWithTitle("Add note");
@@ -96,6 +96,10 @@ function run() {
         sheet.help.stringValue = "Copy the text with ⌘C before closing.";
         sheet.alert.runModal;
         return "null";
+    }
+    if (typeof data.revise === "string") {
+        sheet.alert.informativeText = data.reason;
+        sheet.note.string = data.revise;
     }
     return submit(sheet, data);
 }

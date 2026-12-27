@@ -62,13 +62,30 @@ def project(path):
     return _key(str(root), s.st_dev, s.st_ino)
 
 
+def _inside_project(root, parents):
+    # Check aliases by device and inode with only one lookup of the project.
+    project_stat = os.stat(root)
+    for parent in parents:
+        try:
+            info = parent.stat()
+        except FileNotFoundError:
+            continue
+        if os.path.samestat(info, project_stat):
+            return True
+    return False
+
+
 def _database(root, *, create):
     base = Path(os.environ.get("CONTEXTPINS_HOME") or Path.home() / ".local/state/contextpins")
     base = base.expanduser()
     real = base.resolve()
     parents = (real, *real.parents)
-    in_project = root is not None and any(p.exists() and p.samefile(root) for p in parents)
+    in_project = root is not None and _inside_project(root, parents)
     in_git = any((p / ".git").exists() for p in parents)
+    if in_project and not os.environ.get("CONTEXTPINS_HOME"):
+        raise ValueError(
+            "Open Codex and contextpins in the same project folder. This folder contains the inbox."
+        )
     if not base.is_absolute() or in_project or in_git:
         raise ValueError(
             "Run in the task folder. CONTEXTPINS_HOME must be absolute and outside the project."
@@ -99,7 +116,9 @@ def _database(root, *, create):
         raise
     if not stat.S_ISREG(s.st_mode) or s.st_uid != os.getuid() or s.st_nlink != 1 or s.st_mode & 0o077:
         raise ValueError("Use a private, unlinked inbox file you own (mode 600).")
-    return path
+    # Another process may have created the empty file but not registered a
+    # turn yet. Only a sampling request can initialize its tables.
+    return path if create or s.st_size else None
 
 
 def _expire(db):
@@ -119,13 +138,14 @@ def _transaction(root, *, create=True, timeout=0.4):
         db.execute("PRAGMA secure_delete = ON")
         db.execute("PRAGMA foreign_keys = ON")
         db.execute("BEGIN IMMEDIATE")
-        db.execute("""CREATE TABLE IF NOT EXISTS turns (
-            id TEXT PRIMARY KEY, chat TEXT NOT NULL, project TEXT NOT NULL,
-            code TEXT UNIQUE NOT NULL, suffix TEXT NOT NULL, started INTEGER NOT NULL,
-            phase TEXT NOT NULL DEFAULT 'active')""")
-        db.execute("""CREATE TABLE IF NOT EXISTS pins (
-            code TEXT PRIMARY KEY, target TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
-            created INTEGER NOT NULL, state TEXT NOT NULL, body TEXT)""")
+        if create:
+            db.execute("""CREATE TABLE IF NOT EXISTS turns (
+                id TEXT PRIMARY KEY, chat TEXT NOT NULL, project TEXT NOT NULL,
+                code TEXT UNIQUE NOT NULL, suffix TEXT NOT NULL, started INTEGER NOT NULL,
+                phase TEXT NOT NULL DEFAULT 'active')""")
+            db.execute("""CREATE TABLE IF NOT EXISTS pins (
+                code TEXT PRIMARY KEY, target TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+                created INTEGER NOT NULL, state TEXT NOT NULL, body TEXT)""")
         now = int(time.time())
         db.execute(
             "UPDATE turns SET phase = 'closed' WHERE phase != 'closed' AND started <= ?",
@@ -187,6 +207,25 @@ def _offer(db, target):
     return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": context}}
 
 
+def _close_turn(target, *, starting_chat=None):
+    with _transaction(None, create=False, timeout=1.5) as db:
+        if db is None:
+            return
+        # A new sampling turn supersedes a missed Stop even if registration
+        # fails. A replay of a known turn must never close its successor.
+        if (
+            starting_chat is not None
+            and not db.execute("SELECT 1 FROM turns WHERE id = ?", (target,)).fetchone()
+        ):
+            db.execute(
+                "UPDATE turns SET phase = 'closed' WHERE chat = ? AND phase != 'closed'",
+                (starting_chat,),
+            )
+        else:
+            db.execute("UPDATE turns SET phase = 'closed' WHERE id = ?", (target,))
+        _expire(db)
+
+
 def handle(event, data):
     if event not in EVENTS or not isinstance(data, dict) or data.get("hook_event_name") != event:
         return
@@ -204,22 +243,30 @@ def handle(event, data):
         if event == "PostModelRequest" and data.get("status") not in ("failed", "cancelled"):
             return
 
-    chat = _key(session)
     target = _key(session, turn) if event != "SessionEnd" else None
-    start = event == "PreModelRequest"
-    root = data.get("cwd") if start else None
-    if start and (not isinstance(root, str) or not os.path.isabs(root)):
+    if event == "PreModelRequest":
+        root = data.get("cwd")
+        if not isinstance(root, str) or not os.path.isabs(root):
+            return
+        try:
+            folder = project(root)
+            with _transaction(root, timeout=1.5) as db:
+                _start(db, _key(session), target, folder, session[-8:] if len(session) > 8 else "?")
+                _expire(db)
+        except (OSError, ValueError, RuntimeError):
+            # An unusable new folder must not leave the original turn open for delivery.
+            _close_turn(target, starting_chat=_key(session))
+            raise
         return
-    folder = project(root) if start else None
-    # Only registration creates storage or binds a project. A later tool
-    # or Stop can run from a completely different directory.
+    # Later hooks can run from a completely different directory.
+    if event in ("Stop", "Interrupt"):
+        return _close_turn(target)
+
     timeout = 0.4 if event == "PostToolUse" else 1.5
-    with _transaction(root, create=start, timeout=timeout) as db:
+    with _transaction(None, create=False, timeout=timeout) as db:
         if db is None:
             return
-        if start:
-            _start(db, chat, target, folder, session[-8:] if len(session) > 8 else "?")
-        elif event == "PostToolUse":
+        if event == "PostToolUse":
             return _offer(db, target)
         elif event in ("PostModelRequest", "UserPromptSubmit"):
             # A blocked Steer during a command can end a turn without
@@ -229,9 +276,7 @@ def handle(event, data):
                 "UPDATE turns SET phase = 'suspended' WHERE id = ? AND phase = 'active'", (target,)
             )
         elif event == "SessionEnd":
-            db.execute("UPDATE turns SET phase = 'closed' WHERE chat = ?", (chat,))
-        else:
-            db.execute("UPDATE turns SET phase = 'closed' WHERE id = ?", (target,))
+            db.execute("UPDATE turns SET phase = 'closed' WHERE chat = ?", (_key(session),))
         _expire(db)
 
 
@@ -262,17 +307,35 @@ def _active(db, folder):
     ).fetchall()
 
 
+def _when(stamp):
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(stamp))
+
+
 def _describe(row):
-    when = time.strftime("%H:%M:%S", time.localtime(row["started"]))
+    when = _when(row["started"])
     return f"Active  {row['code']}  ·  chat …{row['suffix']}  ·  started {when}"
+
+
+def _printable(ch):
+    if ch.isprintable() or ch in "\n\t":
+        return True
+    # Timestamps and measurements copied from an app often use narrow
+    # spaces. Preserve those without accepting bidi controls or hidden lines.
+    import unicodedata
+
+    return unicodedata.category(ch) == "Zs"
+
+
+class DraftError(ValueError):
+    """The same turn can accept a corrected draft after explicit resubmission."""
 
 
 def _clean(text):
     text = text.replace("\r\n", "\n").strip("\n ")
-    if any(not (ch.isprintable() or ch in "\n\t") for ch in text):
-        raise ValueError("Remove control characters from the note.")
+    if not all(map(_printable, text)):
+        raise DraftError("Remove control characters from the note.")
     if not text.strip() or len(text.encode("utf-8")) > MAX_NOTE:
-        raise ValueError(f"Write a short note of up to {MAX_NOTE} UTF-8 bytes.")
+        raise DraftError(f"Write a short note of up to {MAX_NOTE} UTF-8 bytes.")
     return text
 
 
@@ -283,53 +346,64 @@ def _save(root, selected, text):
             row["id"] == selected["id"] and row["code"] == selected["code"]
             for row in _active(db, project(root))
         ):
-            return _enqueue(db, selected["id"], body)
+            return _enqueue(db, selected, body)
     raise ValueError("That turn ended, was interrupted or the folder changed. Nothing sent.")
 
 
-def _enqueue(db, target, body):
+def _enqueue(db, selected, body):
+    target = selected["id"]
     pending = db.execute(
         "SELECT body FROM pins WHERE target = ? AND state = 'waiting'", (target,)
     ).fetchall()
-    total = sum(len(r["body"].encode()) for r in pending) + len(body.encode())
-    if len(pending) >= MAX_PENDING or total > MAX_NOTE:
-        raise ValueError(
-            "This turn has too many waiting notes. Withdraw one or wait for a tool result."
+    if len(pending) >= MAX_PENDING:
+        raise DraftError("Four notes are waiting. Withdraw one or wait for a tool result.")
+    remaining = MAX_NOTE - sum(len(r["body"].encode()) for r in pending)
+    if len(body.encode()) > remaining:
+        raise DraftError(
+            f"Only {remaining} UTF-8 bytes left for this turn. Shorten this note, withdraw a "
+            "waiting note or wait for a tool result."
         )
     if len(_context([r["body"] for r in pending] + [body]).encode()) > 4096:
-        raise ValueError("The quoted notes are too long. Shorten this note or withdraw another.")
+        raise DraftError("The quoted notes are too long. Shorten this note or withdraw another.")
+    created = int(time.time())
+    expires = min(created + NOTE_TTL, selected["started"] + TURN_TTL)
+    if created >= expires:
+        raise ValueError("This turn’s inbox closed after 24 hours. Nothing sent.")
     code = os.urandom(4).hex()
     db.execute(
         "INSERT INTO pins VALUES (?, ?, ?, 'waiting', ?)",
-        (code, target, int(time.time()), body),
+        (code, target, created, body),
     )
-    return code
+    return code, expires
 
 
-def _list(root):
+def _list(root, note=None):
+    folder = project(root)
+    turns, pins = [], []
     with _transaction(root, create=False) as db:
-        if db is None:
-            print("No active turns in this folder.")
-            return
-        folder = project(root)
-        turns = _active(db, folder)
-        pins = db.execute(
-            """WITH here AS (
-                   SELECT pins.code, pins.state, turns.code AS task, turns.phase, pins.created, pins.rowid AS seq
-                   FROM pins JOIN turns ON turns.id = pins.target WHERE turns.project = ?
-               )
-               SELECT * FROM here WHERE state = 'waiting'
-               UNION ALL SELECT * FROM (
-                   SELECT * FROM here WHERE state != 'waiting' ORDER BY seq DESC LIMIT 20
-               )""",
-            (folder,),
-        ).fetchall()
+        if db is not None:
+            if note is None:
+                turns = _active(db, folder)
+            pins = db.execute(
+                """WITH here AS (
+                       SELECT pins.code, pins.state, turns.code AS task, turns.phase, pins.created, pins.rowid AS seq
+                       FROM pins JOIN turns ON turns.id = pins.target
+                       WHERE turns.project = ? AND (? IS NULL OR pins.code = ?)
+                   )
+                   SELECT * FROM here WHERE state = 'waiting'
+                   UNION ALL SELECT * FROM (
+                       SELECT * FROM here WHERE state != 'waiting' ORDER BY seq DESC LIMIT 20
+                   )""",
+                (folder, note, note),
+            ).fetchall()
+    if note is not None and not pins:
+        raise ValueError(f"No note with that ID here. Check {_command()} --list.")
     for row in turns:
         print(_describe(row))
-    if not turns:
+    if not turns and note is None:
         print("No active turns in this folder.")
     for row in pins:
-        when = time.strftime("%H:%M:%S", time.localtime(row["created"]))
+        when = _when(row["created"])
         retry = row["state"] == "waiting" and row["phase"] == "suspended"
         suffix = "  ·  waiting for a retry" if retry else ""
         print(f"{row['state'].capitalize():9}  {row['code']}  ·  task {row['task']}  ·  {when}{suffix}")
@@ -355,16 +429,21 @@ def _command():
 
 
 def _withdraw(root, code):
+    folder = project(root)
     with _transaction(root, create=False) as db:
         if db is None:
             raise ValueError("No waiting notes in this folder.")
-        changed = db.execute(
-            """UPDATE pins SET state = 'withdrawn', body = NULL WHERE code = ? AND state = 'waiting'
-               AND target IN (SELECT id FROM turns WHERE project = ?)""",
-            (code, project(root)),
-        )
-    if not changed.rowcount:
+        row = db.execute(
+            """SELECT pins.state FROM pins JOIN turns ON turns.id = pins.target
+               WHERE turns.project = ? AND pins.code = ?""",
+            (folder, code),
+        ).fetchone()
+        if row and row["state"] == "waiting":
+            db.execute("UPDATE pins SET state = 'withdrawn', body = NULL WHERE code = ?", (code,))
+    if row is None:
         raise ValueError(f"No waiting note with that ID here. Check {_command()} --list.")
+    if row["state"] != "waiting":
+        raise ValueError(f"No waiting note. {code} was already {row['state']}.")
     print("Withdrawn  " + code)
 
 
@@ -379,7 +458,12 @@ def arguments(parser):
 
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
-        "--list", action="store_true", help="show active turns and recent notes without their text"
+        "--list",
+        action=SingleSelection,
+        nargs="?",
+        const=True,
+        metavar="NOTE",
+        help="show active tasks and recent notes or check one note by ID, without the text",
     )
     mode.add_argument(
         "--to",
@@ -390,7 +474,6 @@ def arguments(parser):
     mode.add_argument(
         "--withdraw", action=SingleSelection, metavar="NOTE", help="remove a waiting note"
     )
-    return mode
 
 
 def _read(stream):
@@ -443,21 +526,63 @@ def _erase(draft, key):
     return prefix + newline + line, redraw + line
 
 
-def _draft(fd):
+def _terminal_chunks(fd, choosing):
+    """Yield typed keys and complete, validated pastes. Never edit a partial paste."""
     import codecs
+    import select
 
     decode = codecs.getincrementaldecoder("utf-8")(errors="surrogateescape").decode
+    begin, end = "\x1b[200~", "\x1b[201~"
+    pending = ""
+    paste = overflow = False
+    while True:
+        if paste and not select.select([fd], [], [], 1.5)[0]:
+            raise ValueError("Paste interrupted. Nothing sent.")
+        # Leave the first bytes of a rapidly typed note for the second prompt.
+        chunk = os.read(fd, 1 if choosing else 4096)
+        if not chunk:
+            raise ValueError("The terminal closed. Nothing sent.")
+        pending += decode(chunk)
+        while pending:
+            text, marker, tail = pending.partition(end if paste else begin)
+            if paste:
+                if not marker:
+                    if len(pending) > MAX_NOTE + len(end):
+                        overflow = True
+                        pending = pending[-len(end) :]  # Keep draining until the end marker.
+                    break
+                if overflow or len(text) > MAX_NOTE + 1:
+                    raise ValueError(f"Keep the note to {MAX_NOTE} UTF-8 bytes.")
+                if choosing and ("\n" in text or "\r" in text):
+                    raise ValueError("Choose a chat before pasting a note. Nothing sent.")
+                if any(ch != "\r" and not _printable(ch) for ch in text):
+                    raise ValueError("Remove control characters from the paste. Nothing sent.")
+            elif not marker:
+                # The start marker itself may be split across reads.
+                esc = text.rfind("\x1b")
+                if esc >= 0 and begin.startswith(text[esc:]):
+                    if esc:
+                        yield text[:esc]
+                    pending = text[esc:]
+                    break
+            if text:
+                yield text
+            pending = tail
+            if marker:
+                paste = not paste
+
+
+def _draft(fd, *, choosing=False):
     draft = ""
     error = None
     escape = 0
     cr = False
-    while True:
-        chunk = os.read(fd, 4096)
-        if not chunk:
-            raise ValueError("The terminal closed. Nothing sent.")
+    for chunk in _terminal_chunks(fd, choosing):
         echo = []
-        for ch in decode(chunk):
-            if ch == "\x04":
+        for ch in chunk:
+            if ch in "\x03\x1c\x1a":
+                raise KeyboardInterrupt
+            if ch == "\x04" or (choosing and ch in "\r\n"):
                 print("".join(echo), end="" if draft.endswith("\n") else "\n", flush=True)
                 if error:
                     raise ValueError(error)
@@ -491,7 +616,7 @@ def _draft(fd):
             if "\x00" < ch < " " and ch not in "\n\t":
                 echo.append("\a")
                 continue
-            if not (ch.isprintable() or ch in "\n\t"):
+            if not _printable(ch):
                 error = "Use printable UTF-8 text."
             elif len(draft) >= MAX_NOTE + 1:
                 error = f"Keep the note to {MAX_NOTE} UTF-8 bytes."
@@ -503,36 +628,62 @@ def _draft(fd):
         print("".join(echo), end="", flush=True)
 
 
-def _type_note():
-    """Keep the terminal out of canonical mode between lines. Switching
-    modes mid-paste can silently drop bytes on macOS."""
+def _drain_cancelled_input(fd):
+    # Older terminals may deliver a multiline paste across several writes
+    # without brackets. Allow a short gap before returning to the shell.
+    import select
+
+    deadline = time.monotonic() + 0.4
+    while time.monotonic() < deadline and select.select([fd], [], [], 0.10)[0]:
+        if not os.read(fd, 4096):
+            break
+
+
+def _type_note(active):
+    """Keep the terminal out of canonical mode through selection and entry.
+    Flush unread input on every exit, including a failed or cancelled choice."""
+    import signal
     import termios
 
     fd = sys.stdin.fileno()
     flags = termios.tcgetattr(fd)
     mode = termios.tcgetattr(fd)
     mode[0] &= ~(termios.ICRNL | termios.IXON)
-    mode[3] &= ~(termios.ECHO | termios.ICANON | termios.IEXTEN)
+    # Read Ctrl+C as input so a control inside a paste cannot abort the reader.
+    mode[3] &= ~(termios.ECHO | termios.ICANON | termios.IEXTEN | termios.ISIG)
     mode[6][termios.VMIN], mode[6][termios.VTIME] = 1, 0
+    complete = False
+    previous = signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         termios.tcsetattr(fd, termios.TCSANOW, mode)
+        print("\x1b[?2004h", end="", flush=True)
+        target = active[0] if len(active) == 1 else _choose(active, fd)
+        if target is None:
+            return None
+        print(_describe(target))
         print("Type or paste a note. Enter adds a line. Ctrl+D sends. Ctrl+C cancels.", flush=True)
-        return _draft(fd)
+        note = _draft(fd)
+        complete = True
+        return target, note
     finally:
-        termios.tcsetattr(fd, termios.TCSAFLUSH, flags)
+        try:
+            if not complete:
+                _drain_cancelled_input(fd)
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+            termios.tcsetattr(fd, termios.TCSAFLUSH, flags)
+            print("\x1b[?2004l", end="", flush=True)
 
 
-def _choose(active):
+def _choose(active, fd):
     """Select from the snapshot shown. Recheck that exact row after composition."""
     print("Match the chat suffix to the Session ID in Codex /status.")
     choices = {}
     for number, row in enumerate(active, 1):
         choices[str(number)] = row
         print(f"  {number}   {_describe(row)}")
-    try:
-        index = input("Choose a chat by number, or press Enter to cancel. ").strip()
-    except EOFError:
-        return None
+    print("Choose a chat by number, or press Enter to cancel.", flush=True)
+    index = _draft(fd, choosing=True).strip()
     if index and index not in choices:
         raise ValueError("Choose one of the listed numbers. Nothing sent.")
     return choices.get(index)
@@ -540,14 +691,15 @@ def _choose(active):
 
 def pin(args, panel=None):
     root = Path.cwd()
-    if args.list:
-        _list(root)
+    if args.list is not None:
+        _list(root, None if args.list is True else args.list)
         return 0
     if args.withdraw is not None:
         _withdraw(root, args.withdraw)
         return 0
+    folder = project(root)
     with _transaction(root, create=False) as db:
-        active = _active(db, project(root)) if db is not None else []
+        active = _active(db, folder) if db is not None else []
     if args.to is not None:
         active = [r for r in active if r["code"] == args.to]
         if not active:
@@ -559,51 +711,53 @@ def pin(args, panel=None):
         )
     if panel is not None:
         result = panel.compose(root, active)
-        if result is None:
-            print("Cancelled. Nothing sent.")
-            return 0
-        target, text = result
-    else:
-        if sys.stdin.isatty() and sys.stdout.isatty():
-            target = active[0] if len(active) == 1 else _choose(active)
-            if target is None:
-                print("Cancelled. Nothing sent.")
-                return 0
-            print(_describe(target))
-            import termios
+    elif sys.stdin.isatty() and sys.stdout.isatty():
+        import termios
 
-            try:
-                text = _type_note()
-            except termios.error:
-                raise ValueError("The terminal stopped responding. Nothing sent.") from None
-        else:
-            if args.to is None:
-                if len(active) > 1:
-                    for row in active:
-                        print(_describe(row))
-                    raise ValueError(f"Choose a task with {_command()} --to TASK.")
-                raise ValueError(f"Select the task first with {_command()} --to TASK.")
-            target = active[0]
-            text = _read(sys.stdin.buffer)
-    try:
-        code = _save(root, target, text)
-    except ValueError as exc:
-        if panel is not None:
-            panel.recover(root, target, text, str(exc), confirmed=True)
-        raise
-    except (OSError, sqlite3.Error, RuntimeError):
-        if panel is not None:
-            panel.recover(
-                root,
-                target,
-                text,
-                "Check contextpins --list before trying again. Copy the draft if you still need it.",
-                confirmed=False,
-            )
-        raise
-    print(f"Waiting  {code}  ·  next tool result in task {target['code']}")
-    print("Expires when this turn ends or in one hour, whichever comes first.")
-    print(f"Withdraw with {_command()} --withdraw {code}")
+        try:
+            result = _type_note(active)
+        except termios.error:
+            raise ValueError("The terminal stopped responding. Nothing sent.") from None
+    else:
+        if args.to is None:
+            if len(active) > 1:
+                for row in active:
+                    print(_describe(row))
+                raise ValueError(f"Choose a task with {_command()} --to TASK.")
+            raise ValueError(f"Select the task first with {_command()} --to TASK.")
+        result = active[0], _read(sys.stdin.buffer)
+    while result is not None:
+        target, text = result
+        try:
+            code, expires = _save(root, target, text)
+        except DraftError as exc:
+            if panel is None:
+                raise
+            # The user must confirm again, with only the original target available.
+            result = panel.compose(root, [target], revise=text, reason=str(exc))
+            continue
+        except ValueError as exc:
+            if panel is not None:
+                panel.recover(root, target, text, str(exc), confirmed=True)
+            raise
+        except (OSError, sqlite3.Error, RuntimeError):
+            if panel is not None:
+                panel.recover(
+                    root,
+                    target,
+                    text,
+                    "Check contextpins --list before trying again. Copy the draft if you still need it.",
+                    confirmed=False,
+                )
+            raise
+        command = _command()
+        window = " --window" if panel is not None else ""
+        print(f"Waiting  {code}  ·  next tool result in task {target['code']}")
+        print(f"Expires by {_when(expires)} local or sooner if the turn ends.")
+        print(f"Withdraw      {command} --withdraw {code}")
+        print(f"Same task     {command}{window} --to {target['code']}")
+        return 0
+    print("Cancelled. Nothing sent.")
     return 0
 
 
@@ -624,16 +778,18 @@ def main(*, full=False):
         else None,
         allow_abbrev=False,
     )
-    mode = arguments(parser)
+    arguments(parser)
     if __package__:
         from . import VERSION
 
-        mode.add_argument("--window", action="store_true", help="compose in a macOS window")
+        parser.add_argument("--window", action="store_true", help="compose in a macOS window")
         parser.add_argument("--version", action="version", version=VERSION)
     argv = sys.argv[2:] if sys.argv[1:2] == ["pin"] else sys.argv[1:]
     args = parser.parse_args(argv)
     try:
         if getattr(args, "window", False):
+            if args.list is not None or args.withdraw is not None:
+                parser.error("--window can only be used to write a note.")
             from . import panel
 
             return pin(args, panel=panel)
