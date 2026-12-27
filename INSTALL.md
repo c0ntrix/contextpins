@@ -49,7 +49,7 @@ Start a task as usual. While Codex is running a command, open a second terminal 
 
 ## If the command doesn’t work
 
-- **No active turns** · Check the seven hooks, the folder and the profile. A task appears when Codex starts a model request. The turn may already be over. [Tested versions](https://github.com/c0ntrix/contextpins/blob/main/docs/how-it-works.md#tested-versions)
+- **No active turns** · Check the seven hooks, the folder and the profile. A task in `$HOME` itself cannot register with the default inbox. Start it in a project folder. A task appears when Codex starts a model request. The turn may already be over. [Tested versions](https://github.com/c0ntrix/contextpins/blob/main/docs/how-it-works.md#tested-versions)
 - **Private directory required** · Keep the inbox outside every checkout in a directory you own with mode 700. Don’t change permissions on a shared folder.
 - **`env` rejects `-S`** · Use `python3 -ISB "$HOME/.local/bin/contextpins" --list`. Drop `--list` to add a note.
 - **Windows** · Native Windows isn’t supported. [WSL 2](https://learn.chatgpt.com/docs/windows/wsl) is untested. If you try it, use the Linux CLI, Python and both terminals as the same user in one distribution. Keep the inbox on the [Linux filesystem](https://learn.microsoft.com/en-us/windows/wsl/file-permissions), outside `/mnt/c`.
@@ -62,7 +62,7 @@ The Mac window is optional. If your desktop app runs the local hooks, try the [p
 "$HOME/.local/bin/contextpins" --window
 ```
 
-Confirm the project and chat, type a fact and choose **Add note**. The project action runs in the integrated terminal. The window keeps the text out of that terminal's output. The toolbar workflow is experimental. [What we tested](https://github.com/c0ntrix/contextpins/blob/main/docs/how-it-works.md#tested-versions)
+Confirm the project and chat, type a fact and choose **Add note**. The project action doesn’t identify the frontmost chat. For one specific chat, use [its link or Session ID](https://github.com/c0ntrix/contextpins/blob/main/docs/how-it-works.md#choose-a-turn). The window keeps the draft out of the integrated terminal’s output. The toolbar workflow is experimental. [What we tested](https://github.com/c0ntrix/contextpins/blob/main/docs/how-it-works.md#tested-versions)
 
 ## Update or remove
 

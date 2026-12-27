@@ -1,6 +1,6 @@
 {
   "name": "contextpins",
-  "version": "0.2.0-beta.2",
+  "version": "0.2.0-beta.3",
   "description": "Offer a fact with the next tool result in a running Codex turn. A late note never starts a follow-up.",
   "author": {
     "name": "c0ntrix"

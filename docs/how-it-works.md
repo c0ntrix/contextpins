@@ -4,13 +4,18 @@ ContextPins runs locally. The command writes a short note to a private inbox. A 
 
 ## Choose a turn
 
-Run the command from the folder where Codex started working. You can have several chats open. `contextpins --list` shows the task ID, the end of the session ID and when the turn started. If several chats are active, match the suffix to the Session ID in `/status` and choose a number.
+Open a second terminal in the folder where the task started. Run `contextpins`. Check the project path and chat before writing. If only one task is active, the editor opens immediately. If you see **Choose a chat**, type a number or paste the full **Session** ID from `/status`.
 
-For another fact in the same turn, copy `contextpins --to TASK_ID` from your receipt. It refuses to open a different chat if that task has finished. The Mac window accepts `contextpins --window --to TASK_ID`. Piped input always requires the eight-character task ID. A bare `contextpins` starts a fresh selection each time. If just one chat is active, it selects that chat.
+| Choose by | Command | If the work has moved on |
+| --- | --- | --- |
+| Chat | `contextpins --chat SESSION_ID` | Opens the task running in this chat **now**. If the chat is idle, nothing opens. |
+| Task | `contextpins --to TASK_ID` | Opens **only** the turn on your receipt. A replacement turn in the same chat won’t get the note. |
+
+Both commands work with `--window` on Mac. For a local chat, you can [copy its link](https://learn.chatgpt.com/docs/reference/commands#deep-links) with **⌘⌥L** in the Mac app and use `contextpins --window --chat LINK`. Paste the actual `codex://threads/…` link in place of `LINK`. A shared web URL won’t work. A terminal command can remain in shell history. Piped notes always require `--to` and the eight-character task ID.
 
 The terminal fixes the target before you type. The Mac window lists the tasks active when you open it. You can change the selection before you submit. Both recheck the selected task before saving. If the turn has ended or the folder has been replaced, the plugin refuses the note. The Mac window lets you shorten a draft and confirm it again for the same task. If the task ends, you can copy the unsent draft.
 
-Choose a chat before pasting. Terminals with bracketed paste support keep the whole paste together. The command rejects an interrupted paste after 1.5 seconds of inactivity. It accepts ordinary spaces and the narrow spaces used in copied timestamps. Press **Ctrl+D** after the paste to submit. In older terminals that send text as keystrokes, avoid multiline pastes at the chat picker.
+Paste the note only when the editor asks for it. Press **Ctrl+D** to submit. In terminals with bracketed paste, a pause of more than 1.5 seconds invalidates that paste. ContextPins waits for the end marker so the remaining lines stay out of the shell. If the marker never arrives and the paste has stopped, press **Ctrl+C**. In older terminals that send text as keystrokes, avoid multiline pastes at the chat picker.
 
 | Status | Meaning |
 | --- | --- |
@@ -63,7 +68,7 @@ Use a current stable Codex CLI. The model request event in [0.170.0](https://git
 | macOS, Apple silicon · Codex CLI 0.178.0 | Installed plugin with scripted responses and a separate [live example](example.md) using the same handlers. |
 | macOS · bundled CLI 0.180.0-alpha.5.1 | Installed plugin and scripted responses. The desktop app itself was not driven. |
 | Debian 13 ARM64 · Codex CLI 0.180.0 | Installed plugin and scripted responses inside an isolated VM. |
-| macOS note window | Offscreen AppKit layout, selection, cancellation and draft recovery using simulated button results. The actual desktop toolbar shortcut remains unverified. |
+| macOS note window | Offscreen AppKit layout, selection, cancellation and draft recovery using simulated button results. We tested the local link format with the CLI. The desktop shortcut and toolbar action remain unverified. |
 
 We tested local terminal input and the packaged executable on macOS and Linux. We have no Windows, remote workspace or other agent support claim for this plugin. The [separate compatibility notes](compatibility.md) cover the project skill and recorder.
 

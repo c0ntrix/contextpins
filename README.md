@@ -23,15 +23,17 @@ Ask Codex in your usual chat.
 Install ContextPins using https://raw.githubusercontent.com/c0ntrix/contextpins/main/INSTALL.md
 ```
 
-Reopen the same chat and review the ContextPins commands in `/hooks`. Start your next task normally. No special prompt is needed.
+Reopen the chat and review the ContextPins commands in `/hooks`. Start your next task normally in a project folder such as `~/my-project`. A chat started in `$HOME` itself can’t use the default inbox.
 
 [Manual setup](INSTALL.md#manual-setup) · [Tested versions](docs/how-it-works.md#tested-versions) · [Update or remove](INSTALL.md#update-or-remove)
 
 ## Add a note
 
 1. Open a second terminal in the exact project folder where Codex started the task.
-2. Run `contextpins`. Check the chat shown. If several are active, pick one.
+2. Run `contextpins`. Check the folder and match the chat to **Session** in `/status`. If a picker opens, choose a number or paste the full ID.
 3. Type or paste a fact. **Ctrl+D** sends it. **Ctrl+C** cancels.
+
+**Multiple profiles?** Work and personal chats under the same OS user [share an inbox](docs/how-it-works.md#what-stays-on-disk) by default. Even if only one task appears, check the chat. [Select it directly](docs/how-it-works.md#choose-a-turn) with `contextpins --chat SESSION_ID`.
 
 If the command isn’t on your PATH, use `"$HOME/.local/bin/contextpins"`. On a Mac, try `contextpins --window` or the experimental [project toolbar action](INSTALL.md#mac-project-action).
 
@@ -40,7 +42,7 @@ contextpins --list
 contextpins --withdraw NOTE_ID
 ```
 
-You can withdraw a **waiting** note. **Offered** means the hook picked it up. It can’t confirm that Codex used it. For another fact in the same turn, copy the `--to` command on your receipt.
+You can withdraw a **waiting** note. **Offered** means the hook picked it up. It can’t confirm that Codex used it. For another fact in the same task, copy the `--to` command on your receipt.
 
 ## When to use it
 
