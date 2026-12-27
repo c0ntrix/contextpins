@@ -1,7 +1,7 @@
 <h1 align="center"><img src="docs/banner.svg" alt="ContextPins" width="100%"></h1>
 
 <p align="center"><strong>Give Codex a fact while it works.</strong></p>
-<p align="center"><a href="#install">Install</a> · <a href="#add-a-note">Add a note</a> · <a href="docs/example.md">Try it</a> · <a href="docs/how-it-works.md">How it works</a></p>
+<p align="center"><a href="#install">Install</a> · <a href="#add-a-note">Add a note</a> · <a href="docs/example.md">Examples</a> · <a href="docs/how-it-works.md">Guide</a></p>
 
 **ContextPins adds a note to the current Codex CLI task.** While a command runs, type `contextpins` in a second terminal. The next tool result can carry your note to Codex without interrupting the turn.
 
