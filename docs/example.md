@@ -51,7 +51,7 @@ A note added while Codex is writing its final answer may have no tool result to 
 
 ## What we observed
 
-We used the same two synthetic log lines in separate, read-only Codex CLI 0.178.0 sessions with a live GPT-6.3 Astra model. Each run used one prompt and one command. We restricted the prompt to that command and used a two-second delay. When the command started, a test driver opened the packaged note command in a second terminal and selected the chat with `--chat` and a local thread link. It typed the fact and pressed Ctrl+D.
+We used the same two synthetic log lines in separate, read-only Codex CLI 0.178.0 sessions with a live GPT-6.3 Astra model. Each run used one prompt and one command. We restricted the prompt to that command and used a two-second delay. When the command started, a test driver opened the packaged note command in a second terminal. We tried both `--chat` with a local thread link and plain `contextpins` with the link on its own first line. The driver typed the fact and pressed Ctrl+D.
 
 | Input | Result |
 | --- | --- |

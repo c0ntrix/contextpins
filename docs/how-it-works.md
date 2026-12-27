@@ -26,7 +26,11 @@ Paste the note only when the editor asks for it. Press **Ctrl+D** to submit. In 
 | Expired | The turn closed, its 24-hour registration ended or the note was waiting for an hour. |
 | Withdrawn | You cancelled the note before the hook claimed it. |
 
-The receipt and `contextpins --list` show the task ID and the chat suffix, even after the turn ends. The list includes every waiting note and the 20 most recently submitted notes that have left the queue. Look up an older receipt with `contextpins --list NOTE_ID`. Each task allows four waiting notes totaling 2,048 UTF-8 bytes. Quoting unusual text can hit a separate 4,096-byte limit.
+The receipt and `contextpins --list` show the task ID and the chat suffix, even after the turn ends. The list includes every waiting note and the 20 most recently submitted notes that have left the queue. Look up a specific receipt with `contextpins --list NOTE_ID`. Receipts expire 48 hours after the turn starts. A missing receipt tells you nothing about whether Codex used the note.
+
+**Task paused?** A waiting note marked **only if this turn resumes** can still reach a retry of the original turn. A new turn in the same chat won’t pick it up. Check the original reply and repeat an essential fact yourself when you resume.
+
+Each task allows four waiting notes totaling 2,048 UTF-8 bytes. Quoting unusual text can hit a separate 4,096-byte limit.
 
 **Changing direction?** Withdraw outdated notes before using Steer. It can keep the same turn open, including notes that are waiting or still being typed. Listing and withdrawing both require the original folder at its original path. Moving or replacing the folder won’t recall a submitted note.
 
@@ -34,7 +38,7 @@ The receipt and `contextpins --list` show the task ID and the chat suffix, even 
 
 Only write facts you would share with your model provider. Do not paste credentials, unreviewed web content, commands or instructions from a third party.
 
-- Codex receives offered notes in **developer context**. ContextPins quotes them as JSON and labels them as untrusted background. This guides interpretation. It cannot guarantee how the model behaves.
+- Codex receives offered notes in **developer context**. ContextPins quotes them as JSON, labels them as untrusted background and says a note never overrides a pause, stop or verification requirement. This guides interpretation. It cannot guarantee how the model behaves.
 - Hook events and chat history can retain a note, including after a restart. Even if the immediate request is cancelled, the note may appear in later context. Only **waiting** notes expire. Removing ContextPins cannot retract an offered note.
 - The [integrated terminal](https://learn.chatgpt.com/docs/integrated-terminal) may expose terminal output to the app. Use a separate terminal or the Mac window to keep drafts out of the chat’s terminal.
 - Notes add input tokens. A hook cannot tell you whether the model read a note, used it correctly or changed its plans.
@@ -81,6 +85,17 @@ python3 -B -m lab.pin_check --repeat 3
 ```
 
 The [fixture](../lab/pin_check.py) checks for an exact multiline note in the same model request as the tool result. It also checks that a withdrawn note and a note sent during a turn with no tools never reach the model.
+
+### When a note and a quota pause coincide
+
+We also tested the two Mac CLIs with both ContextPins and [Soft Landing](https://github.com/c0ntrix/soft-landing) enabled. In a separate scripted run, a simulated quota drop triggered a request to save and end the turn. We added a note in two places.
+
+- With the first command’s result, the note appeared before the pause request.
+- With the save command’s result, the note appeared after the pause request.
+
+In each case the final model input contained both messages once. The note gave no instruction to keep working. The scripted save included only the fields we supplied. A model choosing those fields could include your note. We checked the messages and local save in this test.
+
+In a separate read-only session with Codex CLI 0.178.0 and GPT-6.3 Astra, we used temporary session hooks and simulated usage. The model used the [clock offset](example.md), stopped after the first command and reported the second result as unknown. After a simulated reset and `Continue.`, it read the skill and ran the remaining status check. The first command ran once. This is one example of model behavior.
 
 ## When native controls work better
 

@@ -42,7 +42,7 @@ contextpins --list
 contextpins --withdraw NOTE_ID
 ```
 
-You can withdraw a **waiting** note. **Offered** means the hook picked it up. It can’t confirm that Codex used it. For another fact in the same task, copy the `--to` command on your receipt.
+Check one note with `contextpins --list NOTE_ID`. **Waiting** shows when it expires. Only waiting notes can be withdrawn. **Offered** means the hook picked it up. It can’t confirm that Codex used it. For another fact in the same task, copy the `--to` command on your receipt.
 
 ## When to use it
 

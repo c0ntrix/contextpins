@@ -85,6 +85,8 @@ class Inbox(unittest.TestCase):
         self.assertEqual(inner["hookEventName"], TOOL)
         text = inner["additionalContext"]
         self.assertIn("untrusted", text)
+        self.assertNotIn("Continue the existing task", text)
+        self.assertIn("never overrides a pause, stop or verification", text)
         self.assertEqual(
             json.loads(text.split("\n")[-1]),
             {"untrusted_text": ["UTC in logs.\nLocal time on the form."]},
@@ -496,7 +498,7 @@ class Inbox(unittest.TestCase):
             code = self.send()
             self.event(RESULT, status=state)
             self.assertFalse(self.active())
-            self.assertIn("waiting for a retry", self.cli_output())
+            self.assertIn("only if this turn resumes", self.cli_output())
             self.assertIsNone(self.event(TOOL))
             self.event(START)
             self.event(RESULT, status="completed")
@@ -618,6 +620,23 @@ class Inbox(unittest.TestCase):
         self.assertEqual(self.status(old)[0], "waiting")
         self.assertEqual(self.status(new)[0], "waiting")
 
+    def test_suspended_note_is_never_promised_to_the_next_turn(self):
+        with patch.object(inbox.time, "time", return_value=100):
+            code = self.send("The log uses local time.")
+            self.event(PROMPT)
+            waiting = self.cli_output()
+            self.assertIn("No active turns", waiting)
+            self.assertIn("only if this turn resumes", waiting)
+            self.assertIn("expires by " + inbox._when(100 + inbox.NOTE_TTL), waiting)
+            self.assertNotIn("The log", waiting)
+            self.assertIsNone(self.event(TOOL))
+            self.event(START, turn_id="next")
+            self.assertIsNone(self.event(TOOL, turn_id="next"))
+            self.assertEqual(self.status(code), ("expired", None))
+        with patch.object(inbox.time, "time", return_value=100 + 2 * inbox.TURN_TTL):
+            with self.assertRaisesRegex(ValueError, "48 hours"):
+                inbox._list(self.root, code)
+
     def test_receipt_shows_earlier_turn_cutoff_and_exact_task(self):
         with patch.object(inbox.time, "time", return_value=100):
             self.event(START)
@@ -633,6 +652,7 @@ class Inbox(unittest.TestCase):
             self.assertEqual(inbox.pin(args, panel), 0)
             self.assertIn(inbox._when(100), inbox._describe(row))
             self.assertIn(inbox._when(100 + inbox.TURN_TTL), receipt.getvalue())
+            self.assertIn("expires by " + inbox._when(100 + inbox.TURN_TTL), self.cli_output())
             self.assertIn("--window --to " + row["code"], receipt.getvalue())
         with patch.object(inbox.time, "time", return_value=100 + inbox.TURN_TTL):
             self.assertIsNone(self.event(TOOL))
@@ -697,6 +717,8 @@ class Inbox(unittest.TestCase):
         receipt = self.cli("--list", code).splitlines()
         self.assertEqual(len(receipt), 1)
         self.assertIn("Offered", receipt[0])
+        self.assertIn("use unconfirmed", receipt[0])
+        self.assertIn("submitted", receipt[0])
         self.assertIn(code, receipt[0])
         self.assertNotIn("UTC", receipt[0])
         self.assertIn("already offered", self.cli("--withdraw", code, exit=2))
@@ -726,6 +748,18 @@ class Inbox(unittest.TestCase):
         self.assertEqual((proc.stderr, proc.returncode), (b"", 0))
         self.assertEqual(self.status(code), ("offered", None))
         self.assertIsNone(self.event(TOOL))
+
+    def test_new_and_old_commands_share_the_same_quoted_note_budget(self):
+        # The previous releases reserved 279 of 4096 bytes for the header.
+        # Either side of the inbox can be upgraded first.
+        largest = "<" * 632 + "a"
+        with self.assertRaisesRegex(ValueError, "quoted notes"):
+            self.send(largest + "b")
+        code = self.send(largest)
+        text = self.event(TOOL)["hookSpecificOutput"]["additionalContext"]
+        self.assertLessEqual(len(text.encode()), 4096)
+        self.assertEqual(json.loads(text.splitlines()[-1]), {"untrusted_text": [largest]})
+        self.assertEqual(self.status(code), ("offered", None))
 
     def test_encoded_output_is_bounded_even_for_escaped_values(self):
         with self.assertRaisesRegex(ValueError, "quoted notes"):
