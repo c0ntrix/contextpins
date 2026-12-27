@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="340" viewBox="0 0 1280 340" role="img" aria-labelledby="name detail">
+  <title id="name">ContextPins</title>
+  <desc id="detail">A handwritten note reading UTC−5 is pinned to a running terminal.</desc>
+  <defs>
+    <pattern id="grid" width="26" height="26" patternUnits="userSpaceOnUse">
+      <circle cx="13" cy="13" r="1.5" fill="#747373" opacity=".27"/>
+    </pattern>
+    <linearGradient id="wash" x1="0" x2="1" y1="0" y2="0">
+      <stop stop-color="#f8f6f0"/>
+      <stop offset=".42" stop-color="#f8f6f0" stop-opacity=".91"/>
+      <stop offset=".67" stop-color="#f8f6f0" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="blue" x1="0" y1="0" x2=".8" y2="1">
+      <stop stop-color="#4356c9"/>
+      <stop offset="1" stop-color="#233597"/>
+    </linearGradient>
+    <linearGradient id="paper" x1=".2" y1="0" x2=".67" y2="1">
+      <stop stop-color="#ffe986"/>
+      <stop offset="1" stop-color="#ffdd56"/>
+    </linearGradient>
+    <linearGradient id="enamel" x1="0" y1="0" x2="1" y2=".6">
+      <stop stop-color="#ff7d60"/>
+      <stop offset=".55" stop-color="#fa4639"/>
+      <stop offset="1" stop-color="#ba202c"/>
+    </linearGradient>
+    <clipPath id="edge"><rect width="1280" height="340" rx="18"/></clipPath>
+  </defs>
+  <g clip-path="url(#edge)">
+    <rect width="1280" height="340" fill="#f8f6f0"/>
+    <rect width="1280" height="340" fill="url(#grid)"/>
+    <rect width="1280" height="340" fill="url(#wash)"/>
+    <!-- Drawn letterforms keep the wordmark independent of local fonts. -->
+    <g fill="#172142" fill-rule="evenodd" transform="translate(67 124) scale(1.14)">
+      <path d="M75 16 62 27C57 20 50 16 41 16 26 16 17 26 17 41S26 66 41 66Q55 66 63 54L76 64Q64 82 41 82C17 82 0 65 0 41S17 0 41 0Q63 0 75 16Z"/>
+      <path d="M111 19C129 19 143 32 143 50S129 82 111 82 79 69 79 50 93 19 111 19ZM111 33C102 33 95 40 95 50S102 68 111 68 127 61 127 50 120 33 111 33Z"/>
+      <path d="M151 80V21H167V28Q173 19 186 19C201 19 209 29 209 45V80H193V48C193 38 189 33 181 33S167 39 167 49V80Z"/>
+      <path d="M224 59V35H215V21H224V6H240V21H255V35H240V58Q240 67 249 67L256 66V80Q251 82 244 82 224 82 224 59Z"/>
+      <path d="M319 55H275Q277 69 293 69 302 69 309 62L318 71Q309 82 292 82C272 82 259 69 259 50 259 32 272 19 290 19 309 19 320 33 319 55ZM275 44H303Q301 32 290 32 278 32 275 44Z"/>
+      <path d="M320 80 341 50 321 21H340L352 39 364 21H382L361 50 383 80H364L351 62 339 80Z"/>
+      <path d="M394 59V35H385V21H394V6H410V21H425V35H410V58Q410 67 419 67L426 66V80Q421 82 414 82 394 82 394 59Z"/>
+      <path d="M438 80V2H470C489 2 500 12 500 29S488 56 470 56H455V80ZM455 41H469Q483 41 483 29 483 17 469 17H455Z"/>
+      <path d="M508 21H524V80H508Z"/>
+      <circle cx="516" cy="3" r="9" fill="#ee493e"/>
+      <path d="M536 80V21H552V28Q558 19 571 19C586 19 594 29 594 45V80H578V48C578 38 574 33 566 33S552 39 552 49V80Z"/>
+      <path d="M651 29 642 39Q635 32 625 32 617 32 617 37C617 41 621 42 631 44 645 47 652 52 652 63 652 75 642 82 626 82Q609 82 599 71L608 61Q616 69 627 69 636 69 636 64C636 60 631 59 622 57 608 54 601 49 601 38 601 26 611 19 626 19Q642 19 651 29Z"/>
+    </g>
+    <!-- Work continues behind the note. -->
+    <g transform="translate(881 36) rotate(5)">
+      <rect x="2" y="12" width="318" height="242" rx="22" fill="#232342" opacity=".13"/>
+      <rect width="318" height="244" rx="21" fill="url(#blue)"/>
+      <path stroke="#b1bafe" opacity=".43" stroke-width="2" d="M0 49H318"/>
+      <g fill="#bbc8ff">
+        <circle cx="24" cy="25" r="5"/>
+        <circle cx="42" cy="25" r="5"/>
+        <circle cx="60" cy="25" r="5"/>
+      </g>
+      <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+        <path stroke="#fff" stroke-width="8" d="m27 78 13 12-13 12"/>
+        <path stroke="#d4d9ff" stroke-width="9" d="M63 90H116M29 135H74M93 135H159M29 165H60M29 195H85"/>
+        <path stroke="#86edde" stroke-width="9" d="M137 90H187M81 165H159"/>
+        <path stroke="#fff8d5" stroke-width="9" d="M106 195H124"/>
+      </g>
+    </g>
+    <g transform="translate(966 117) rotate(-8)">
+      <path fill="#202040" opacity=".23" d="M5 10H246V165Q229 191 206 202H5Z"/>
+      <path fill="url(#paper)" d="M0 0H240V156Q223 181 199 192H0Z"/>
+      <path fill="#c69032" opacity=".3" d="M199 192Q208 169 196 152Q219 160 240 156Z"/>
+      <path fill="#fff5bb" d="M199 192Q207 173 204 155Q218 159 240 156Q219 181 199 192Z"/>
+      <g fill="none" stroke="#1b2451" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" transform="translate(24 72)">
+        <path d="M6 4Q-4 50 14 49 32 49 36 4M46 6Q63 4 79 5M62 6 57 48M115 12C115-7 85 6 82 32 80 52 98 55 112 41M126 28 146 28M190 6 164 6 159 26C186 9 196 44 172 49Q161 51 156 43"/>
+      </g>
+      <path fill="none" stroke="#ee6945" stroke-linecap="round" stroke-width="5" d="M46 147Q124 136 190 144"/>
+      <g transform="translate(109 33) rotate(30)">
+        <path fill="#b66a24" opacity=".28" d="M0 6 6-10C-2-26 8-32 19-33L37-39C44-48 54-41 57-31 60-19 54-13 48-15L35-10Q35 2 15 0Z" transform="rotate(18)"/>
+        <path fill="#192242" d="M0-29H4L1 3-2 7-3-29Z"/>
+        <ellipse cy="-27" rx="31" ry="12" fill="#a82935"/>
+        <path fill="url(#enamel)" d="M-31-28C-29-40-16-37-15-57H15Q16-42 25-37L31-28Q30-19 0-19T-31-28Z"/>
+        <ellipse cy="-57" rx="25" ry="13" fill="#bf2733"/>
+        <path fill="url(#enamel)" d="M-25-57V-65H25V-57Q25-48 0-48T-25-57Z"/>
+        <ellipse cy="-65" rx="25" ry="11" fill="#ff5c46"/>
+        <path fill="none" stroke="#ffc2a3" stroke-width="4" stroke-linecap="round" d="M-16-65Q-13-69-5-69"/>
+      </g>
+    </g>
+  </g>
+</svg>

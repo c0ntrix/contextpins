@@ -1,6 +1,8 @@
-# What does a late note change?
+# What does a late requirement change?
 
-**For one reminder, start with [native Steer](../README.md#already-working-steer-without-installing-anything).** With a real command running and a scripted model, a short sentence, a longer context prompt and ContextPins all reached the next request 24 times out of 24. A specific request for proof also got a named result. The optional CLI made a difference when the turn ended during typing, and when a file changed after a passing test.
+These experiments cover the project skill, manual paste and test recorder. [The current plugin](how-it-works.md) uses a separate delivery path.
+
+**For one reminder, start with [native Steer](requirements.md#already-working-steer-without-installing-anything).** With a real command running and a scripted model, a short sentence, a longer context prompt and ContextPins all reached the next request 24 times out of 24. A specific request for proof also got a named result. The optional CLI made a difference when the turn ended during typing, and when a file changed after a passing test.
 
 The transport comparison used a real local Codex runtime with a **scripted model**. It measures routing, tool completion and the resulting files under controlled responses. A separate set of [integrated agent exercises](#what-real-model-agents-did) tested whether agents actually used the context. No human participants or account-backed client tests are included.
 

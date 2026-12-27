@@ -1,0 +1,86 @@
+# Install ContextPins
+
+Install the plugin and its small note command in the user's usual local Codex CLI profile. Keep the current chat, account, permissions and project. The integration uses seven synchronous hooks in that profile. Their input can include prompts and tool output. [What stays on disk](https://github.com/c0ntrix/contextpins/blob/main/docs/how-it-works.md#what-stays-on-disk)
+
+**For agents** · Follow the checks below. Never approve hooks on the user's behalf. Leave disabled plugins disabled. Don't start a second conversation, change shell profiles, run as root or install the separate test recorder. Finish with the command the user can actually run and any review step still pending.
+
+## Manual setup
+
+You need Git, Python 3.9+ with SQLite and zlib, and a [supported local Codex CLI](https://github.com/c0ntrix/contextpins/blob/main/docs/how-it-works.md#tested-versions) on macOS or Linux. Both `codex` and `python3` must be available where Codex runs. Work in a project folder below your home directory or in another checkout. The default inbox lives under your home directory, so don't use `$HOME` itself as the project.
+
+### 1. Check your environment
+
+```sh
+python3 -ISB -c 'import sqlite3, sys, zlib; sys.exit(0 if sys.version_info >= (3, 9) else "Python 3.9+ required")'
+codex plugin marketplace list --json
+codex plugin list --json
+```
+
+If a check fails, resolve it before installing. If `contextpins` already points to another source, stop and show the conflict. If it’s disabled, adding it again would enable it. If the matching plugin and command already work, skip to verification.
+
+### 2. Add the plugin and command
+
+For a fresh install, run the following in a POSIX shell. Skip the first line if the marketplace already points to `https://github.com/c0ntrix/contextpins.git`. If a command fails, stop there.
+
+```sh
+codex plugin marketplace add c0ntrix/contextpins --json &&
+installedPath=$(codex plugin add contextpins@contextpins --json |
+  python3 -ISB -c 'import json, sys; print(json.load(sys.stdin)["installedPath"])') &&
+python3 -ISB "$installedPath/install.py"
+```
+
+The installer builds one executable at `~/.local/bin/contextpins` using the plugin files already on disk. It downloads no Python packages. An identical executable is reused. Other files are left untouched. If you already have the full ContextPins test recorder at that path, [keep it separate](#update-or-remove).
+
+### 3. Verify and review
+
+```sh
+codex plugin list --marketplace contextpins --json
+"$HOME/.local/bin/contextpins" --version
+"$HOME/.local/bin/contextpins" --list
+```
+
+Check that the plugin is installed and enabled. The command should match the installed plugin version. **No active turns** is normal before your first task. Use `contextpins` if `$HOME/.local/bin` is already on PATH and points to this installation. Otherwise use the full path above.
+
+Reopen the same chat and use `/hooks`, or **Settings → Hooks** where available. Review only the [seven expected commands](https://github.com/c0ntrix/contextpins/blob/main/contextpins/hooks/hooks.json). Each runs `python3 -ISB "$PLUGIN_ROOT/inbox.py" hook` followed by the event name. A plugin listing alone does not confirm delivery. Until the user has reviewed the hooks, report that approval is pending.
+
+Start a task as usual. While Codex is running a command, open a second terminal in the exact task folder and run `contextpins`. [Try the two-log example](https://github.com/c0ntrix/contextpins/blob/main/docs/example.md).
+
+## Mac project action
+
+The Mac window is optional. If your desktop app runs the local hooks, try the [project toolbar](https://learn.chatgpt.com/docs/environments/local-environment#actions). Create an action named **Add context** with the following fixed command. Only change a project’s settings when the owner asks for the shortcut.
+
+```sh
+"$HOME/.local/bin/contextpins" --window
+```
+
+Confirm the project and chat, type a fact and choose **Add note**. The project action runs in the integrated terminal. The window keeps the text out of that terminal's output. The toolbar workflow is experimental. [What we tested](https://github.com/c0ntrix/contextpins/blob/main/docs/how-it-works.md#tested-versions)
+
+## Update or remove
+
+Wait for active work to finish. Check that the plugin is enabled and comes from the expected marketplace before updating. For the GitHub marketplace, run
+
+```sh
+codex plugin marketplace upgrade contextpins
+```
+
+Repeat step 2 starting at `installedPath=`. Review changes in `/hooks` before using the update. A marketplace registered from a local folder follows that folder instead.
+
+If the command already exists and differs, identify it first. To try the new helper without touching the old one, use the same shell and the path from step 2.
+
+```sh
+stage=$(mktemp -d "$HOME/.local/bin/.contextpins.XXXXXX") &&
+python3 -ISB "$installedPath/install.py" "$stage" &&
+"$stage/contextpins" --version &&
+"$stage/contextpins" --list
+```
+
+Keep the previous binary in a separate location before moving the verified command into its place. If you use the [full recorder](https://github.com/c0ntrix/contextpins/blob/main/docs/usage.md), you can keep both programs in separate directories. Do not replace an unrelated file.
+
+To uninstall, remove the plugin before the marketplace.
+
+```sh
+codex plugin remove contextpins@contextpins
+codex plugin marketplace remove contextpins
+```
+
+Close all running clients and note commands. Remove the executable you installed if you no longer need it. Private state is separate. To clear it, remove only `inbox.sqlite3` and its SQLite sidecars (`inbox.sqlite3-journal`, `inbox.sqlite3-wal`, `inbox.sqlite3-shm` if present) in `$CONTEXTPINS_HOME` or the default `~/.local/state/contextpins/`. Keep `notes.sqlite3` and its sidecars if you use the test recorder. Deleting local state cannot recall an offered note.

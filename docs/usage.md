@@ -1,6 +1,8 @@
-# Using ContextPins
+# Record and recheck a Python test
 
-The skill, manual paste and bound note are independent. Use the smallest one that fits. Without a local helper, use [the Steer text](../README.md#already-working-steer-without-installing-anything) in the client you already use.
+Looking for the note window or a waiting note? See [Add a note](../README.md#add-a-note). The instructions below use the **full test recorder** from a [source checkout](requirements.md#try-the-beta). The small command installed with the plugin does not include it.
+
+The skill, manual paste and bound note are independent. Use the smallest one that fits. Without a local helper, use [the Steer text](requirements.md#already-working-steer-without-installing-anything) in the client you already use.
 
 Only run tests from a project you trust. The recorder starts Python code with the caller’s permissions. The message includes the recording command. A model may see your requirement and the supplied paths.
 

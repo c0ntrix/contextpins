@@ -1,5 +1,7 @@
 # Compatibility
 
+For the background note plugin, see [tested versions](how-it-works.md#tested-versions). This page covers the earlier skill and test recorder.
+
 Measured on macOS 27.3 arm64. The unit suite passed on Python 3.9.6 and 3.12.16. Snapshot taken 25 December 2026 UTC. Runtime tests used fresh homes, synthetic files and scripted local model endpoints. No account-backed client test was run.
 
 | Component | Observed | Boundary |

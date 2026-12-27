@@ -1,0 +1,72 @@
+# How notes reach Codex
+
+ContextPins runs locally. The command writes a short note to a private inbox. A [Codex hook](https://learn.chatgpt.com/docs/hooks#posttooluse) checks that inbox after a supported tool returns. It offers waiting notes together with the tool result. The plugin never calls Steer, Queue or an inference API. The hooks run synchronously, so they add some local processing time. There’s no background service.
+
+## Choose a turn
+
+Run the command from the folder where Codex started working. You can have several chats open. `contextpins --list` shows the task ID, the end of the session ID and when the turn started. If several chats are active, match the suffix to the Session ID in `/status` and choose a number. You can also use `contextpins --to TASK_ID`. A piped note always requires that eight-character task ID.
+
+The terminal fixes the target before you type. The Mac window lists the tasks active when you open it. You can change the selection before you submit. Both recheck the selected task before saving. If the turn has ended or the folder has been replaced, the plugin refuses the note. The Mac window lets you copy an unsent draft.
+
+| Status | Meaning |
+| --- | --- |
+| Waiting | The note can still be withdrawn with `contextpins --withdraw NOTE_ID`. |
+| Offered | The hook claimed the note for one attempt. A crash or interruption can still prevent Codex from seeing it. ContextPins never retries an uncertain handoff. |
+| Expired | The turn closed or the one-hour deadline passed before the handoff. |
+| Withdrawn | You cancelled the note before the hook claimed it. |
+
+The list includes every waiting note and the last 20 outcomes in this folder. You can have four waiting notes per turn, up to 2,048 UTF-8 bytes combined. Quoting unusual text may hit a separate 4,096-byte limit. Short facts work best.
+
+## What Codex sees
+
+Only write facts you would share with your model provider. Do not paste credentials, unreviewed web content, commands or instructions from a third party.
+
+- Codex receives offered notes in **developer context**. ContextPins quotes them as JSON and labels them as untrusted background. This guides interpretation. It cannot guarantee how the model behaves.
+- Hook events and chat history can retain a note, including after a restart. Even if the immediate request is cancelled, the note may appear in later context. Only **waiting** notes expire. Removing ContextPins cannot retract an offered note.
+- The [integrated terminal](https://learn.chatgpt.com/docs/integrated-terminal) may expose terminal output to the app. Use a separate terminal or the Mac window to keep drafts out of the chat’s terminal.
+- Notes add input tokens. A hook cannot tell you whether the model read a note, used it correctly or changed its plans.
+
+## What stays on disk
+
+The local file is `~/.local/state/contextpins/inbox.sqlite3`. Both the helper and Codex must use the same private state directory. Set `CONTEXTPINS_HOME` to an absolute path outside any checkout if you need another location. Use a directory you own with mode `700`.
+
+The database holds opaque keys for the project, chat and turn, a short chat suffix, times, random codes and status. Waiting text is **unencrypted**. Claiming, withdrawing or expiring a note clears its text. Turn records age out two days after registration. Cleanup runs on the next successful local access. A closed laptop or an uninstalled plugin won't do scheduled cleanup. Local backups and other processes with your permissions can still see data.
+
+The client supplies hook input, which can include a prompt, command, tool result or final response. ContextPins stores none of those fields. It doesn't open the transcript, inspect project contents or monitor the clipboard. The [older test recorder](usage.md) uses different storage.
+
+## Why these hooks?
+
+| [Handler](../contextpins/hooks/hooks.json) | What it does |
+| --- | --- |
+| `PreModelRequest` | Registers the first local sampling request for a turn. A prompt blocked before sampling never opens a target. |
+| `UserPromptSubmit` | Temporarily hides an existing target during Steer in case another plugin blocks it. The next sampling request for the same turn restores it. |
+| `PostModelRequest` | Hides failed or cancelled requests. Waiting notes remain available for a retry of the same turn, subject to expiry. |
+| `PostToolUse` | Checks the exact session and turn, then claims any waiting notes in a single transaction. Only this handler writes context. |
+| `Stop`, `Interrupt`, `SessionEnd` | Close targets and expire unused notes. A new turn in the same chat also retires the previous one. |
+
+Subagents and events without the necessary IDs are ignored. A tool can run from a different folder without changing the target. An interim process ID may come back before the completed command triggers a hook. [Shell commands, edits and model-invoked MCP calls](https://learn.chatgpt.com/docs/hooks#tool-coverage) can trigger this event. Hosted web search cannot. Very large events (over 8 MiB), missing permissions or a busy store can cause a missed opportunity.
+
+Each target closes after 24 hours, even if the task is still running. If the client crashes or a close event goes missing, an old task can stay listed until then. An exact turn ID prevents delivery to a replacement turn. A new sampling request for the same turn in a different project closes the original target. If another plugin extends a task after a Stop event, the original inbox stays closed.
+
+## Tested versions
+
+| Environment | What ran |
+| --- | --- |
+| macOS, Apple silicon · Codex CLI 0.178.0 | Installed plugin with scripted responses and a separate [live example](example.md) using the same handlers. |
+| macOS · bundled CLI 0.180.0-alpha.5.1 | Installed plugin and scripted responses. The desktop app itself was not driven. |
+| Debian 13 ARM64 · Codex CLI 0.180.0 | Installed plugin and scripted responses inside an isolated VM. |
+| macOS note window | Offscreen AppKit layout, selection, cancellation and draft recovery using simulated button results. The actual desktop toolbar shortcut remains unverified. |
+
+We tested local terminal input and the packaged executable on macOS and Linux. We have no Windows, remote workspace or other agent support claim for this plugin. The [separate compatibility notes](compatibility.md) cover the project skill and recorder.
+
+To check the plugin with a real Codex CLI and scripted loopback responses, run this from a trusted checkout. It creates a temporary profile, installs the local plugin, checks its commands, and trusts only that test copy in the temporary profile. It uses no existing login or model quota.
+
+```sh
+python3 -B -m lab.pin_check --repeat 3
+```
+
+The [fixture](../lab/pin_check.py) checks for an exact multiline note in the same model request as the tool result. It also checks that a withdrawn note and a note sent during a turn with no tools never reach the model.
+
+## When native controls work better
+
+Use [Steer or Queue](https://learn.chatgpt.com/docs/prompting#steering-and-queuing) for required changes and separate jobs. In the two tested Mac CLIs, `codex --disable instant_interrupt` also let an in-progress reply finish before applying a Steer. It changes Steer for that launch. It can still trigger another model request even if no tool runs. This experimental flag can change. ContextPins doesn't set it.
