@@ -4,9 +4,11 @@ ContextPins runs locally. The command writes a short note to a private inbox. A 
 
 ## Choose a turn
 
-Open a second terminal in the folder where the task started. Run `contextpins`. Check the project path and chat before writing. If only one task is active, the editor opens immediately. If you see **Choose a chat**, type a number or paste the full **Session** ID from `/status`.
+Open a second terminal in the folder where the task started. Run `contextpins`. Check the project path and chat before writing. If only one task is active, the editor opens immediately. If you see **Choose a chat**, type a number or paste the chat ID.
 
-**If the picker disappeared**, another chat may have finished. In the terminal editor opened by bare `contextpins`, you can put a full ID or `codex://threads/…` link on a separate first line. ContextPins checks it against the one remaining chat. Only the lines below it become the note. A mismatch or an empty note sends nothing. To use a UUID as the first line of the note itself, select the target explicitly.
+**Check the recipient.** In Codex, open `/status` and use ← or → to reach **Session**. Copy the full ID or the `Session:` row alone. The rest of the screen can include account details.
+
+In `contextpins` or `contextpins --window`, put that ID, row or a local `codex://threads/…` link on its own first line. This optional check also works if a chat finishes and the picker disappears. The address must match the selected chat. It never switches chats. A mismatch or an empty note sends nothing. To include a literal ID or link as the first line of your note, choose a target explicitly.
 
 | Choose by | Command | If the work has moved on |
 | --- | --- | --- |
@@ -74,7 +76,7 @@ Use a current stable Codex CLI. The model request event in [0.170.0](https://git
 | macOS, Apple silicon · Codex CLI 0.178.0 | Installed plugin with scripted responses and a separate [live example](example.md) using the same handlers. |
 | macOS · bundled CLI 0.180.0-alpha.5.1 | Installed plugin and scripted responses. The desktop app itself was not driven. |
 | Debian 13 ARM64 · Codex CLI 0.180.0 | Installed plugin and scripted responses inside an isolated VM. |
-| macOS note window | Offscreen AppKit layout, selection, cancellation and draft recovery using simulated button results. We tested the local link format with the CLI. The desktop shortcut and toolbar action remain unverified. |
+| macOS note window | Offscreen AppKit layout, selection, cancellation and draft recovery using simulated button results. We tried a 2,048-byte note below a matching Session row and recovered a draft whose ID differed only at the start. We tested the local link format with the CLI. The desktop shortcut and toolbar action remain unverified. |
 
 We tested local terminal input and the packaged executable on macOS and Linux. We have no Windows, remote workspace or other agent support claim for this plugin. The [separate compatibility notes](compatibility.md) cover the project skill and recorder.
 

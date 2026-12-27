@@ -30,10 +30,12 @@ Reopen the chat and review the ContextPins commands in `/hooks`. Start your next
 ## Add a note
 
 1. Open a second terminal in the exact project folder where Codex started the task.
-2. Run `contextpins`. Check the folder and chat. If a picker opens, choose a number or paste the full **Session** ID from `/status`.
+2. Run `contextpins`. Check the folder and chat. If you see a list, enter a number or paste the chat ID.
 3. Type or paste a fact. **Ctrl+D** sends it. **Ctrl+C** cancels.
 
-**Multiple chats?** Work and personal profiles [share an inbox](docs/how-it-works.md#what-stays-on-disk) by default. To reach one chat, use [`contextpins --chat SESSION_ID`](docs/how-it-works.md#choose-a-turn). If the editor opens without a picker, you can also paste the full ID on its own first line. A mismatch stops the note.
+**Multiple chats?** In Codex, open `/status` and use the arrow keys to reach **Session**. Copy the full ID or just the `Session:` row. Paste it on the first line above your note to verify the selected chat. A mismatch sends nothing.
+
+Work and personal profiles [share an inbox](docs/how-it-works.md#what-stays-on-disk) by default. You can also [open a specific chat](docs/how-it-works.md#choose-a-turn) with `contextpins --chat SESSION_ID`.
 
 If the command isn’t on your PATH, use `"$HOME/.local/bin/contextpins"`. On a Mac, try `contextpins --window` or the experimental [project toolbar action](INSTALL.md#mac-project-action).
 

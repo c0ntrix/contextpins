@@ -31,7 +31,9 @@ installedPath=$(codex plugin add contextpins@contextpins --json |
 python3 -ISB "$installedPath/install.py"
 ```
 
-The installer builds one executable at `~/.local/bin/contextpins` using the plugin files already on disk. It downloads no Python packages. An identical executable is reused. Other files are left untouched. If you already have the full ContextPins test recorder at that path, [keep it separate](#update-or-remove).
+The installer builds one executable at `~/.local/bin/contextpins` using the plugin files already on disk. It downloads no Python packages. An identical executable is reused. Other files are left untouched.
+
+Use a bin directory you own. If it’s a symlink, allows group or public writes, or already holds the full test recorder, [choose a separate location](#update-or-remove).
 
 ### 3. Verify and review
 
@@ -62,7 +64,7 @@ The Mac window is optional. If your desktop app runs the local hooks, try the [p
 "$HOME/.local/bin/contextpins" --window
 ```
 
-Confirm the project and chat, type a fact and choose **Add note**. The project action doesn’t identify the frontmost chat. For one specific chat, use [its link or Session ID](https://github.com/c0ntrix/contextpins/blob/main/docs/how-it-works.md#choose-a-turn). The window keeps the draft out of the integrated terminal’s output. The toolbar workflow is experimental. [What we tested](https://github.com/c0ntrix/contextpins/blob/main/docs/how-it-works.md#tested-versions)
+Check the project and chat, type a fact and choose **Add note**. The project action doesn’t identify the frontmost chat. For an extra check, paste [its link or Session ID](https://github.com/c0ntrix/contextpins/blob/main/docs/how-it-works.md#choose-a-turn) on the line above your note. A mismatch sends nothing. The window keeps the draft out of the integrated terminal’s output. The toolbar workflow is experimental. [What we tested](https://github.com/c0ntrix/contextpins/blob/main/docs/how-it-works.md#tested-versions)
 
 ## Update or remove
 
