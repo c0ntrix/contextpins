@@ -262,7 +262,7 @@ class Inbox(unittest.TestCase):
         panel.compose.return_value = None
         for listing in (True, None):
             code = self.send()
-            args = Mock(list=listing, withdraw=None, to=None)
+            args = Mock(list=listing, withdraw=None, to=None, chat=None)
             with (
                 patch.object(inbox.Path, "cwd", return_value=self.root),
                 patch.object(inbox, "project", side_effect=lookup),
@@ -295,7 +295,7 @@ class Inbox(unittest.TestCase):
         for error in (sqlite3.OperationalError("locked"), OSError("moved"), ValueError("ended")):
             panel = Mock()
             panel.compose.return_value = (selected, "A draft")
-            args = Mock(list=None, to=None, withdraw=None)
+            args = Mock(list=None, to=None, withdraw=None, chat=None)
             with (
                 patch.object(inbox.Path, "cwd", return_value=self.root),
                 patch.object(inbox, "_save", side_effect=error) as save,
@@ -307,6 +307,126 @@ class Inbox(unittest.TestCase):
             self.assertEqual(panel.recover.call_args.args[:3], (self.root, selected, "A draft"))
             self.assertEqual(panel.recover.call_args.kwargs["confirmed"], isinstance(error, ValueError))
             self.assertIsNone(self.event(TOOL))
+
+    def test_choose_a_chat_by_the_full_id_or_a_local_link_despite_a_suffix_collision(self):
+        other = "12345678" + CHAT[8:]
+        self.event(START)
+        self.event(START, session_id=other)
+        rows = self.active()
+        self.assertEqual(rows[0]["suffix"], rows[1]["suffix"])
+        for text, expected in ((CHAT, rows[0]), ("codex://threads/" + other, rows[1])):
+            keys = ("\x1b[200~" + text + "\x1b[201~\r").encode()
+            with (
+                patch.object(os, "read", side_effect=[bytes([key]) for key in keys]),
+                patch.object(sys, "stdout", io.StringIO()),
+            ):
+                self.assertIs(inbox._choose(rows, 0), expected)
+        for ref in (CHAT[-8:], "codex://threads/new", "other://" + CHAT, CHAT + "?foo", TURN):
+            with self.subTest(ref=ref), self.assertRaises(ValueError):
+                inbox._chat(rows, ref)
+
+    def test_chat_selects_one_active_turn_before_editing_and_never_switches_afterwards(self):
+        self.event(START)
+        self.event(START, session_id="unrelated")
+        original, _ = self.active()
+        panel = Mock()
+        args = Mock(list=None, withdraw=None, to=None, chat="codex://threads/" + CHAT)
+
+        def choose(root, rows):
+            self.assertEqual([row["id"] for row in rows], [original["id"]])
+            self.event(START, turn_id="replacement")
+            return rows[0], "Too late"
+
+        panel.compose.side_effect = choose
+        with patch.object(inbox.Path, "cwd", return_value=self.root), self.assertRaises(ValueError):
+            inbox.pin(args, panel)
+        panel.compose.assert_called_once()
+        panel.recover.assert_called_once()
+        self.assertIsNone(self.event(TOOL, turn_id="replacement"))
+        self.assertIsNone(self.event(TOOL, session_id="unrelated"))
+        self.event(STOP, turn_id="replacement")
+        with (
+            patch.object(inbox.Path, "cwd", return_value=self.root),
+            self.assertRaisesRegex(ValueError, "no active turn"),
+        ):
+            inbox.pin(args, panel)
+        panel.compose.assert_called_once()
+
+    def test_piped_receipt_does_not_hide_the_target_or_capture_the_draft(self):
+        import select
+        import termios
+        import time
+
+        self.event(START)
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        flags = termios.tcgetattr(slave)
+        cmd = [sys.executable, "-ISB", SCRIPT, "--chat", CHAT]
+        with subprocess.Popen(
+            cmd, cwd=self.root, stdin=slave, stdout=subprocess.PIPE, stderr=slave
+        ) as child:
+            try:
+                view = b""
+                while b"Ctrl+D" not in view:
+                    self.assertTrue(select.select([master], [], [], 3)[0], view)
+                    view += os.read(master, 8192)
+                self.assertIn(b"Project (UTC)", view)
+                self.assertIn(CHAT[-8:].encode(), view)
+                os.write(master, b"A typed fact.\x04")
+                # macOS waits for terminal output to drain before restoring flags.
+                deadline = time.monotonic() + 5
+                while child.poll() is None:
+                    self.assertLess(time.monotonic(), deadline)
+                    if select.select([master], [], [], 0.05)[0]:
+                        view += os.read(master, 8192)
+                receipt, _ = child.communicate(timeout=5)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+        self.assertEqual(child.returncode, 0)
+        self.assertEqual(termios.tcgetattr(slave), flags)
+        self.assertIn(b"Waiting", receipt)
+        self.assertNotIn(b"A typed fact", receipt)
+        self.assertNotIn(b"\x1b", receipt)
+        self.assertIn("A typed fact.", self.event(TOOL)["hookSpecificOutput"]["additionalContext"])
+
+        (row,) = self.active()
+        result = subprocess.run(
+            [sys.executable, "-ISB", SCRIPT, "--to", row["code"]],
+            cwd=self.root,
+            stdin=slave,
+            capture_output=True,
+            timeout=5,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn(b"terminal", result.stderr)
+        self.assertEqual(termios.tcgetattr(slave), flags)
+        self.assertIsNone(self.event(TOOL))
+
+    def test_chat_links_never_authorize_piped_notes_or_override_a_task_id(self):
+        self.event(START)
+        (row,) = self.active()
+        for exe in (SCRIPT, ROOT / "run"):
+            for extra in ([], ["--chat", CHAT], ["--to", row["code"]], ["--list"]):
+                error = self.cli("--chat", CHAT, *extra, script=exe, data=b"Not an exact task", exit=2)
+                if not extra:
+                    self.assertIn("Piped notes require an exact task. Use --to", error)
+        self.assertIsNone(self.event(TOOL))
+
+    def test_project_labels_show_parent_folders_and_never_emit_terminal_controls(self):
+        self.assertEqual(inbox._project_label(self.root), "~/Project (UTC)")
+        alias = self.base / "alias"
+        alias.symlink_to(self.base)
+        with patch.dict(os.environ, HOME=str(alias)):
+            self.assertEqual(inbox._project_label(self.root), "~/Project (UTC)")
+        self.assertEqual(
+            inbox._project_label(Path("/other/check\x1bout\n/work")), "/other/check?out?/work"
+        )
+        self.assertNotEqual(
+            inbox._project_label(self.root / "branch-A/src"),
+            inbox._project_label(self.root / "branch-B/src"),
+        )
 
     def test_numbered_choice_targets_exactly_the_displayed_snapshot(self):
         self.event(START)
@@ -467,7 +587,7 @@ class Inbox(unittest.TestCase):
             (row,) = self.active()
         panel = Mock()
         panel.compose.return_value = (row, "UTC")
-        args = Mock(list=None, withdraw=None, to=row["code"])
+        args = Mock(list=None, withdraw=None, to=row["code"], chat=None)
         with (
             patch.object(inbox.time, "time", return_value=100 + inbox.TURN_TTL - 60),
             patch.object(inbox.Path, "cwd", return_value=self.root),
@@ -486,7 +606,7 @@ class Inbox(unittest.TestCase):
         first, _ = self.active()
         panel = Mock()
         panel.compose.side_effect = [(first, "b" * 49), (first, "shorter")]
-        args = Mock(list=None, withdraw=None, to=None)
+        args = Mock(list=None, withdraw=None, to=None, chat=None)
         with (
             patch.object(inbox.Path, "cwd", return_value=self.root),
             patch("sys.stdout", io.StringIO()),
@@ -577,11 +697,39 @@ class Inbox(unittest.TestCase):
         self.send("é" * 1024)
         self.assertLess(len(self.event(TOOL)["hookSpecificOutput"]["additionalContext"].encode()), 4096)
 
+    def test_successful_model_event_needs_no_store_or_json_parser(self):
+        with patch.object(sys, "stdin", Mock(buffer=io.BytesIO(b'{"status":"completed"}'))):
+            self.assertIsNone(inbox._read_event(RESULT))
+
+    def test_only_real_suspensions_reach_the_inbox_even_with_escaped_json(self):
+        code = self.send()
+        event = dict(
+            hook_event_name=RESULT, session_id=CHAT, thread_id=CHAT, turn_id=TURN, kind="sampling"
+        )
+        for status in ("failed", "cancelled"):
+            body = json.dumps({**event, "status": status})
+            escaped = body.replace(status, "".join(f"\\u{ord(c):04x}" for c in status))
+            for data in (body.encode(), escaped.encode(), body.encode("utf-16"), body.encode("utf-32")):
+                with self.subTest(status=status, encoding=data[:20]):
+                    self.assertEqual(self.cli("hook", RESULT, data=data), "")
+                    self.assertFalse(self.active())
+                    self.event(START)
+                    self.assertEqual(len(self.active()), 1)
+        for extra in (
+            dict(status="completed", diagnostic="failed"),
+            dict(status="completed", nested=dict(status="cancelled")),
+            dict(status="failed", agent_id="child"),
+            dict(status="cancelled", turn_id="other"),
+        ):
+            self.assertEqual(self.cli("hook", RESULT, data=json.dumps({**event, **extra}).encode()), "")
+            self.assertEqual(len(self.active()), 1)
+        self.assertEqual(self.status(code)[0], "waiting")
+
     def test_oversized_tool_input_drains_without_claiming_a_waiting_note(self):
         code = self.send()
         body = io.BytesIO(b"x" * (inbox.MAX_EVENT + 100000))
         with patch.object(sys, "stdin", Mock(buffer=body)), patch.object(inbox, "handle") as handle:
-            inbox.hook(TOOL)
+            self.assertIsNone(inbox._read_event(TOOL))
         handle.assert_not_called()
         self.assertEqual(body.read(), b"")
         self.assertEqual(self.status(code)[0], "waiting")

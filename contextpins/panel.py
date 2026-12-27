@@ -10,7 +10,9 @@ from importlib import resources
 def _show(root, active, **extra):
     if sys.platform != "darwin":
         raise ValueError("The note window needs macOS. Run contextpins in a terminal instead.")
-    project = "".join(c if c.isprintable() else "?" for c in root.name) or "Current project"
+    from .inbox import _project_label
+
+    project = _project_label(root)
     tasks = []
     for row in active:
         stamp = time.strftime("%m-%d %H:%M", time.localtime(row["started"]))

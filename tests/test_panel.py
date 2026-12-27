@@ -33,6 +33,7 @@ class Panel(unittest.TestCase):
         self.assertEqual(answer, (ROWS[1], message))
         self.assertNotIn(message, str(args))
         self.assertNotIn("private-id", kwargs["input"])
+        self.assertEqual(json.loads(kwargs["input"])["project"], "/test/Export")
         self.assertEqual(args[0][0], "/usr/bin/osascript")
         self.assertIn("b900daef", json.loads(kwargs["input"])["tasks"][1]["label"])
         self.assertEqual(kwargs["capture_output"], True)

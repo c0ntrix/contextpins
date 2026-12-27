@@ -1,13 +1,48 @@
 #!/usr/bin/env -S python3 -ISB
 """A local inbox for one active Codex turn. Also runs directly from the plugin."""
 
+# ruff: noqa: E402
+# Every sampling attempt starts a fresh process. Read the bounded event
+# before importing the inbox so a successful request can return immediately.
+import sys
+
+MAX_EVENT = 8 * 1024 * 1024
+SUSPEND_STATUSES = ("failed", "cancelled")
+
+
+def _read_event(event):
+    try:
+        payload = sys.stdin.buffer.read(MAX_EVENT + 1)
+        if len(payload) > MAX_EVENT:
+            # Let the caller finish its write without a broken pipe.
+            while sys.stdin.buffer.read(65536):
+                pass
+            return
+    except (OSError, ValueError, RuntimeError):
+        return
+    # Rule out only impossible matches. UTF-16/32 and escaped JSON strings
+    # must go through the full decoder. The bytes never authorize a change.
+    if event == "PostModelRequest" and b"\0" not in payload and b"\\u" not in payload:
+        if not any(status.encode() in payload for status in SUSPEND_STATUSES):
+            return
+    return payload
+
+
+_direct_hook = (
+    __name__ == "__main__" and not __package__ and len(sys.argv) == 3 and sys.argv[1] == "hook"
+)
+if _direct_hook:
+    _payload = _read_event(sys.argv[2])
+    if _payload is None:
+        sys.exit(0)
+
+
 import hashlib
 import json
 import os
 import re
 import sqlite3
 import stat
-import sys
 import time
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -24,7 +59,6 @@ EVENTS = (
 TURN_TTL = 24 * 3600
 NOTE_TTL = 3600
 MAX_NOTE = 2048
-MAX_EVENT = 8 * 1024 * 1024
 MAX_PENDING = 4
 HINT = (
     "Optional background from the local user for the current task. "
@@ -240,7 +274,7 @@ def handle(event, data):
     if event in ("PreModelRequest", "PostModelRequest"):
         if data.get("kind") != "sampling" or data.get("thread_id") != session:
             return
-        if event == "PostModelRequest" and data.get("status") not in ("failed", "cancelled"):
+        if event == "PostModelRequest" and data.get("status") not in SUSPEND_STATUSES:
             return
 
     target = _key(session, turn) if event != "SessionEnd" else None
@@ -280,16 +314,9 @@ def handle(event, data):
         _expire(db)
 
 
-def hook(event):
+def hook(event, payload):
     """Quiet failure. An inbox problem must not block Codex or leak hook input."""
     try:
-        payload = sys.stdin.buffer.read(MAX_EVENT + 1)
-        if len(payload) > MAX_EVENT:
-            # Let the caller finish its write without a broken pipe. Discard
-            # large tool results in bounded chunks without parsing or storing them.
-            while sys.stdin.buffer.read(65536):
-                pass
-            return
         result = handle(event, json.loads(payload))
         if result:
             # A cancelled reader can close the pipe before we write.
@@ -309,6 +336,15 @@ def _active(db, folder):
 
 def _when(stamp):
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(stamp))
+
+
+def _project_label(root):
+    # getcwd() uses the physical path, including on macOS under /var.
+    home = Path.home()
+    if not root.is_relative_to(home):
+        home = home.resolve()
+    label = Path("~") / root.relative_to(home) if root.is_relative_to(home) else root
+    return "".join(ch if ch.isprintable() else "?" for ch in str(label))
 
 
 def _describe(row):
@@ -472,6 +508,12 @@ def arguments(parser):
         help="select the exact active task before reading the note",
     )
     mode.add_argument(
+        "--chat",
+        action=SingleSelection,
+        metavar="ID_OR_LINK",
+        help="choose the turn running in this chat now (interactive only)",
+    )
+    mode.add_argument(
         "--withdraw", action=SingleSelection, metavar="NOTE", help="remove a waiting note"
     )
 
@@ -526,7 +568,16 @@ def _erase(draft, key):
     return prefix + newline + line, redraw + line
 
 
-def _terminal_chunks(fd, choosing):
+def _prompt_output():
+    """Keep target details and draft echo on the same visible terminal."""
+    if not sys.stdin.isatty() or sys.stdout.isatty():
+        return sys.stdout
+    if sys.stderr.isatty():
+        return sys.stderr
+    raise ValueError("Keep stdout or stderr attached to a terminal for interactive entry.")
+
+
+def _terminal_chunks(fd, choosing, limit):
     """Yield typed keys and complete, validated pastes. Never edit a partial paste."""
     import codecs
     import select
@@ -534,12 +585,17 @@ def _terminal_chunks(fd, choosing):
     decode = codecs.getincrementaldecoder("utf-8")(errors="surrogateescape").decode
     begin, end = "\x1b[200~", "\x1b[201~"
     pending = ""
-    paste = overflow = False
+    paste = overflow = interrupted = False
     while True:
-        if paste and not select.select([fd], [], [], 1.5)[0]:
-            raise ValueError("Paste interrupted. Nothing sent.")
+        if paste and not interrupted and not select.select([fd], [], [], 1.5)[0]:
+            # The next bytes still belong to this paste. Returning now could
+            # send a delayed second line to the user's shell.
+            interrupted = True
+            print("\nPaste interrupted. Waiting for the end of the paste. Ctrl+C cancels.", flush=True)
         # Leave the first bytes of a rapidly typed note for the second prompt.
-        chunk = os.read(fd, 1 if choosing else 4096)
+        chunk = os.read(fd, 1 if choosing and not interrupted else 4096)
+        if interrupted and chunk == b"\x03":
+            raise KeyboardInterrupt
         if not chunk:
             raise ValueError("The terminal closed. Nothing sent.")
         pending += decode(chunk)
@@ -547,14 +603,16 @@ def _terminal_chunks(fd, choosing):
             text, marker, tail = pending.partition(end if paste else begin)
             if paste:
                 if not marker:
-                    if len(pending) > MAX_NOTE + len(end):
+                    if len(pending) > limit + len(end):
                         overflow = True
                         pending = pending[-len(end) :]  # Keep draining until the end marker.
                     break
-                if overflow or len(text) > MAX_NOTE + 1:
-                    raise ValueError(f"Keep the note to {MAX_NOTE} UTF-8 bytes.")
+                if interrupted:
+                    raise ValueError("Incomplete paste discarded. Nothing sent.")
+                if overflow or len(text) > limit + 1:
+                    raise ValueError(f"Use at most {limit} UTF-8 bytes.")
                 if choosing and ("\n" in text or "\r" in text):
-                    raise ValueError("Choose a chat before pasting a note. Nothing sent.")
+                    raise ValueError("Use a single line here. Nothing sent.")
                 if any(ch != "\r" and not _printable(ch) for ch in text):
                     raise ValueError("Remove control characters from the paste. Nothing sent.")
             elif not marker:
@@ -572,12 +630,12 @@ def _terminal_chunks(fd, choosing):
                 paste = not paste
 
 
-def _draft(fd, *, choosing=False):
+def _draft(fd, *, choosing=False, limit=MAX_NOTE):
     draft = ""
     error = None
     escape = 0
     cr = False
-    for chunk in _terminal_chunks(fd, choosing):
+    for chunk in _terminal_chunks(fd, choosing, limit):
         echo = []
         for ch in chunk:
             if ch in "\x03\x1c\x1a":
@@ -618,8 +676,8 @@ def _draft(fd, *, choosing=False):
                 continue
             if not _printable(ch):
                 error = "Use printable UTF-8 text."
-            elif len(draft) >= MAX_NOTE + 1:
-                error = f"Keep the note to {MAX_NOTE} UTF-8 bytes."
+            elif len(draft) >= limit + 1:
+                error = f"Use at most {limit} UTF-8 bytes."
             else:
                 draft += ch
                 echo.append(ch)
@@ -639,9 +697,9 @@ def _drain_cancelled_input(fd):
             break
 
 
-def _type_note(active):
-    """Keep the terminal out of canonical mode through selection and entry.
-    Flush unread input on every exit, including a failed or cancelled choice."""
+@contextmanager
+def _terminal():
+    """Read keys and bracketed pastes until the caller finishes or cancels."""
     import signal
     import termios
 
@@ -652,40 +710,58 @@ def _type_note(active):
     # Read Ctrl+C as input so a control inside a paste cannot abort the reader.
     mode[3] &= ~(termios.ECHO | termios.ICANON | termios.IEXTEN | termios.ISIG)
     mode[6][termios.VMIN], mode[6][termios.VTIME] = 1, 0
-    complete = False
     previous = signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         termios.tcsetattr(fd, termios.TCSANOW, mode)
         print("\x1b[?2004h", end="", flush=True)
+        yield fd
+    except BaseException:
+        _drain_cancelled_input(fd)
+        raise
+    finally:
+        try:
+            termios.tcsetattr(fd, termios.TCSAFLUSH, flags)
+            print("\x1b[?2004l", end="", flush=True)
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+
+
+def _type_note(active, root=None):
+    """Keep the same terminal session through selection and entry."""
+    with _terminal() as fd:
+        print("Project  " + _project_label(root or Path.cwd()))
         target = active[0] if len(active) == 1 else _choose(active, fd)
         if target is None:
+            _drain_cancelled_input(fd)
             return None
         print(_describe(target))
         print("Type or paste a note. Enter adds a line. Ctrl+D sends. Ctrl+C cancels.", flush=True)
-        note = _draft(fd)
-        complete = True
-        return target, note
-    finally:
-        try:
-            if not complete:
-                _drain_cancelled_input(fd)
-        finally:
-            signal.signal(signal.SIGTERM, previous)
-            termios.tcsetattr(fd, termios.TCSAFLUSH, flags)
-            print("\x1b[?2004l", end="", flush=True)
+        return target, _draft(fd)
+
+
+def _chat(active, reference):
+    """Match the whole local chat ID, never a suffix, title or URL substring."""
+    session = reference.removeprefix("codex://threads/")
+    if not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", session):
+        raise ValueError("Use the full ID from /status or a local Codex chat link. Nothing sent.")
+    key = _key(session)
+    matches = [row for row in active if row["chat"] == key]
+    if len(matches) != 1:
+        raise ValueError(f"That chat has no active turn here. Check {_command()} --list.")
+    return matches[0]
 
 
 def _choose(active, fd):
     """Select from the snapshot shown. Recheck that exact row after composition."""
-    print("Match the chat suffix to the Session ID in Codex /status.")
+    print("Match the suffix to the chat ID in Codex /status.")
     choices = {}
     for number, row in enumerate(active, 1):
         choices[str(number)] = row
         print(f"  {number}   {_describe(row)}")
-    print("Choose a chat by number, or press Enter to cancel.", flush=True)
+    print("Choose a chat by number or paste its full ID or link. Enter alone cancels.", flush=True)
     index = _draft(fd, choosing=True).strip()
     if index and index not in choices:
-        raise ValueError("Choose one of the listed numbers. Nothing sent.")
+        return _chat(active, index)
     return choices.get(index)
 
 
@@ -700,6 +776,12 @@ def pin(args, panel=None):
     folder = project(root)
     with _transaction(root, create=False) as db:
         active = _active(db, folder) if db is not None else []
+    if args.chat is not None:
+        # A chat link can point at a different task every time it is used.
+        # Bind it once, before the person starts to write. Scripts need --to.
+        if panel is None and not sys.stdin.isatty():
+            raise ValueError("Piped notes require an exact task. Use --to TASK.")
+        active = [_chat(active, args.chat)]
     if args.to is not None:
         active = [r for r in active if r["code"] == args.to]
         if not active:
@@ -711,11 +793,13 @@ def pin(args, panel=None):
         )
     if panel is not None:
         result = panel.compose(root, active)
-    elif sys.stdin.isatty() and sys.stdout.isatty():
+    elif sys.stdin.isatty():
         import termios
+        from contextlib import redirect_stdout
 
         try:
-            result = _type_note(active)
+            with redirect_stdout(_prompt_output()):
+                result = _type_note(active, root)
         except termios.error:
             raise ValueError("The terminal stopped responding. Nothing sent.") from None
     else:
@@ -762,9 +846,6 @@ def pin(args, panel=None):
 
 
 def main(*, full=False):
-    if not __package__ and len(sys.argv) == 3 and sys.argv[1] == "hook":
-        hook(sys.argv[2])
-        return 0
     import argparse
 
     parser = argparse.ArgumentParser(
@@ -802,5 +883,7 @@ def main(*, full=False):
         return 2
 
 
-if __name__ == "__main__":
+if _direct_hook:
+    hook(sys.argv[2], _payload)
+elif __name__ == "__main__":
     sys.exit(main())

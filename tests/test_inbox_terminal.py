@@ -70,6 +70,7 @@ class Terminal(unittest.TestCase):
             "from contextpins import inbox\n"
             "rows = [dict(code=i, suffix=i, started=0) for i in ('a', 'b')]\n"
             "try: result = inbox._type_note(rows)\n"
+            "except KeyboardInterrupt: print('Interrupted by user')\n"
             "except ValueError as exc: print('REJECTED', exc)\n"
             "else: print('RESULT', (result[0]['code'], result[1]) if result else None)\n"
         )
@@ -86,6 +87,7 @@ class Terminal(unittest.TestCase):
             ([b"1\r\x1b[200~ab\x1bcd\x1b[201~\x04"], b"REJECTED"),
             ([b"2\r\x1b[200~unfinished\x03\x04"], b"Paste interrupted"),
             ([b"\x1b[200~1"], b"Paste interrupted"),
+            ([b"2\r\x1b[200~half"], b"Interrupted by user"),
         ):
             master, slave = pty.openpty()
             self.addCleanup(os.close, master)
@@ -113,6 +115,15 @@ class Terminal(unittest.TestCase):
                             child.wait(timeout=0.05)
                     os.set_blocking(master, False)
                     pending = chunks[-1]
+                    if expected in (b"Paste interrupted", b"Interrupted by user"):
+                        os.write(master, pending)
+                        while b"Paste interrupted" not in out:
+                            self.assertTrue(select.select([master], [], [], 3)[0], out)
+                            out += os.read(master, 8192)
+                        # Even a delayed tail belongs to this editor, never the shell.
+                        with self.assertRaises(subprocess.TimeoutExpired):
+                            child.wait(timeout=0.2)
+                        pending = b"\x03" if expected == b"Interrupted by user" else b"TAIL\r\x1b[201~"
                     deadline = time.monotonic() + 3
                     while pending or child.poll() is None or select.select([master], [], [], 0)[0]:
                         self.assertLess(time.monotonic(), deadline, out)
