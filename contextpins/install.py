@@ -20,6 +20,7 @@ PREVIOUS_COMMANDS = {
     "53ef3862a1999a6da71d1360bb147ec6bf4e37eaf35c767525a62335cf4d7b42",  # 0.2.0-beta.2
     "752811bbd9d053884ee4689c587df87a6b6b99f1f1a83b9484dd45415070bb5e",  # 0.2.0-beta.3
     "36b31696d488d3dbf6d9614a1091983a27dcf061d521c93984fc1b85fcdd5acc",  # 0.2.0-beta.4
+    "08d5fa9c6eb7eb268ddbef31366b0b1a17def4659fad1777b47b5e9c793ab18f",  # 0.2.0-beta.5
 }
 NOTICES = (
     "README.md",
@@ -91,23 +92,34 @@ def _command(path):
 
 
 @contextmanager
-def _locked_bin(directory, update):
-    """Serialize installers through the cleanup of the staging hard link."""
+def _locked_bin(directory, *, note_command):
+    """Keep note commands updatable and serialize installers through staging cleanup."""
     import fcntl
 
+    hint = "Pass install.py a separate bin directory you own that others cannot write to."
     flags = os.O_RDONLY | os.O_DIRECTORY
-    fd = os.open(directory, flags | (os.O_NOFOLLOW if update else 0))
+    if note_command:
+        flags |= os.O_NOFOLLOW
+    try:
+        directory.mkdir(mode=0o755, exist_ok=True, parents=True)
+        fd = os.open(directory, flags)
+    except OSError:
+        if note_command and directory.is_symlink():
+            raise OSError(f"{str(directory)!r} is a symlink. {hint}") from None
+        raise
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        yield os.fstat(fd)
+        if note_command:
+            parent = os.fstat(fd)
+            if parent.st_uid != os.getuid() or parent.st_mode & 0o022:
+                raise OSError(f"{str(directory)!r} is shared or owned by another user. {hint}")
+        yield
     finally:
         os.close(fd)
 
 
-def _upgrade(staged, target, previous, parent):
+def _upgrade(staged, target, previous):
     """Keep the original. Never replace a file that appears during publication."""
-    if parent.st_uid != os.getuid() or parent.st_mode & 0o022:
-        raise OSError("Update in a bin directory you own that others cannot write to.")
     if _command(target) != previous:
         raise OSError("The command changed during the update. Check it before retrying.")
     backup = Path(tempfile.mkdtemp(dir=target.parent, prefix=".contextpins-previous-")) / target.name
@@ -134,12 +146,11 @@ def _upgrade(staged, target, previous, parent):
     print(f"Previous command kept at {backup}")
 
 
-def _publish(directory, blob, *, reuse=False, update=False):
+def _publish(directory, blob, *, note_command=False, update=False):
     """Publish a complete executable. Only an explicit update can move an old helper."""
-    directory.mkdir(mode=0o755, exist_ok=True, parents=True)
     target = directory / "contextpins"
     with (
-        _locked_bin(directory, update) as parent,
+        _locked_bin(directory, note_command=note_command),
         tempfile.NamedTemporaryFile(dir=directory, prefix=".contextpins-") as stream,
     ):
         stream.write(blob)
@@ -149,11 +160,11 @@ def _publish(directory, blob, *, reuse=False, update=False):
         try:
             os.link(stream.name, target)
         except FileExistsError:
-            if reuse and (previous := _command(target)):
+            if note_command and (previous := _command(target)):
                 if previous[2] == blob:
                     return target
                 if update and hashlib.sha256(previous[2]).hexdigest() in PREVIOUS_COMMANDS:
-                    _upgrade(stream.name, target, previous, parent)
+                    _upgrade(stream.name, target, previous)
                     return target
             raise FileExistsError(errno.EEXIST, "Already exists", str(target)) from None
     return target
@@ -178,7 +189,7 @@ def install_plugin_command(directory, *, update=False):
     # Store this small helper uncompressed so releases have identical bytes
     # across Python and zlib versions. The full recorder stays compressed.
     blob = _archive(_plugin_files(source), compression=zipfile.ZIP_STORED)
-    return _publish(directory, blob, reuse=True, update=update)
+    return _publish(directory, blob, note_command=True, update=update)
 
 
 def _undo_creation(path, original, data=None):

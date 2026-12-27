@@ -87,7 +87,7 @@ class InstallCommand(unittest.TestCase):
         self.assertEqual(list(self.project.iterdir()), [])
 
     def test_never_replace_existing_commands_or_follow_final_symlink(self):
-        self.command.parent.mkdir(parents=True)
+        self.command.parent.mkdir(mode=0o755, parents=True)
         self.command.write_bytes(b"reserved")
         self.assertIn("Already exists", self.invoke(*self.installer, ok=False))
         self.assertEqual(self.command.read_bytes(), b"reserved")
@@ -117,6 +117,55 @@ class InstallCommand(unittest.TestCase):
             os.umask(old)
         self.assertEqual(self.command.parent.stat().st_mode & 0o022, 0)
         self.assertEqual(self.command.stat().st_mode & 0o022, 0)
+
+    def test_shared_bin_blocks_new_and_matching_commands_before_staging(self):
+        directory = self.command.parent
+        directory.mkdir(parents=True)
+        directory.chmod(0o775)
+        self.assertIn("separate bin directory", self.invoke(*self.installer, ok=False))
+        self.assertEqual(list(directory.iterdir()), [])
+        other = self.home / "Other bin"
+        self.invoke(*self.installer, other)
+        with patch.object(tempfile, "NamedTemporaryFile") as stage:
+            for existing in (False, True):
+                if existing:
+                    shutil.copy(other / "contextpins", self.command)
+                for update in (False, True):
+                    with self.subTest(existing=existing, update=update):
+                        with self.assertRaisesRegex(OSError, "directory you own"):
+                            install.install_plugin_command(directory, update=update)
+            stage.assert_not_called()
+        self.assertEqual(directory.stat().st_mode & 0o777, 0o775)
+        self.assertEqual(self.command.read_bytes(), (other / "contextpins").read_bytes())
+        self.assertEqual(list(directory.iterdir()), [self.command])
+
+    def test_symlinked_bin_requires_a_separate_location(self):
+        directory = self.command.parent
+        directory.parent.mkdir(parents=True)
+        other = self.home / "Other bin"
+        directory.symlink_to(other, target_is_directory=True)
+        self.assertIn("symlink", self.invoke(*self.installer, ok=False))
+        self.assertFalse(other.exists())
+        other.mkdir(mode=0o755)
+        self.assertIn("symlink", self.invoke(*self.installer, ok=False))
+        self.assertEqual(list(other.iterdir()), [])
+        self.invoke(*self.installer, other)
+        first = self.command.stat()
+        for flags in ((), ("--update",)):
+            error = self.invoke(*self.installer, *flags, ok=False)
+            self.assertIn("symlink", error)
+            self.assertIn("separate bin directory", error)
+        self.assertTrue(directory.is_symlink())
+        self.assertTrue(os.path.samestat(first, self.command.stat()))
+        self.assertEqual(list(other.iterdir()), [other / "contextpins"])
+
+    def test_bin_owned_by_someone_else_blocks_install(self):
+        directory = self.command.parent
+        directory.mkdir(mode=0o755, parents=True)
+        with patch.object(os, "getuid", return_value=directory.stat().st_uid + 1):
+            with self.assertRaisesRegex(OSError, "directory you own"):
+                install.install_plugin_command(directory)
+        self.assertEqual(list(directory.iterdir()), [])
 
     def test_shared_directories_stay_unchanged_on_update(self):
         old = self.previous()
