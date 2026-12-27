@@ -6,12 +6,18 @@ import io
 import os
 import tempfile
 import zipfile
-from contextlib import ExitStack, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 
 WHEEL = "websockets-15.0.1-py3-none-any.whl"
 EXPECTED = "f7a866fbc1e97b5c617ee4116daaa09b722101d4a3c170c787450ba409f9736f"
 SKILL = ("SKILL.md", "agents/openai.yaml")
+
+# Exact bytes of published note commands. Never identify an executable
+# by running it or trusting a version string inside an unknown archive.
+PREVIOUS_COMMANDS = {
+    "c97b58971e87eddef87477a1d42b4854e0049545c312e5f0b81a10b29f17cd83",  # 0.2.0-beta.1
+}
 NOTICES = (
     "README.md",
     "websockets.LICENSE",
@@ -43,38 +49,96 @@ def files(source):
     yield "__main__.py", b"from contextpins.cli import main\nraise SystemExit(main())\n"
 
 
-def _archive(entries):
+def _archive(entries, *, compression=zipfile.ZIP_DEFLATED):
     tmp = io.BytesIO()
     tmp.write(b"#!/usr/bin/env -S python3 -ISB\n")
     with zipfile.ZipFile(tmp, "w") as archive:
         for name, blob in entries:
             info = zipfile.ZipInfo(name, (2026, 12, 25, 0, 0, 0))
             info.external_attr = 0o644 << 16
-            archive.writestr(info, blob, compress_type=zipfile.ZIP_DEFLATED)
+            archive.writestr(info, blob, compress_type=compression)
     return tmp.getvalue()
 
 
-def _same_command(target, blob):
-    """Only reuse our exact executable, never follow or execute a conflicting file."""
+def _command(path):
+    """Identify a bounded, owner-controlled file without following or executing it."""
     import stat
 
     try:
-        info = target.lstat()
+        info = path.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
-            return False
-        if not (info.st_mode & stat.S_IXUSR) or info.st_mode & 0o022 or info.st_size != len(blob):
-            return False
-        with os.fdopen(os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
-            return os.path.samestat(info, os.fstat(f.fileno())) and f.read(len(blob) + 1) == blob
+            return
+        if not (info.st_mode & stat.S_IXUSR) or info.st_mode & 0o022 or info.st_size > 512 * 1024:
+            return
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
+            current = os.fstat(f.fileno())
+            if os.path.samestat(info, current) and current.st_mode == info.st_mode:
+                data = f.read(info.st_size + 1)
+                after = os.fstat(f.fileno())
+                # Reading a new install can change its own access time.
+                if (
+                    len(data) == info.st_size
+                    and after.st_size == info.st_size
+                    and info.st_ctime_ns == after.st_ctime_ns
+                    and info.st_mtime_ns == after.st_mtime_ns
+                ):
+                    return info.st_dev, info.st_ino, data
     except OSError:
-        return False
+        return
 
 
-def _publish(directory, blob, *, reuse=False):
-    """Make the complete executable visible at once, without replacing anything."""
-    directory.mkdir(exist_ok=True, parents=True)
+@contextmanager
+def _locked_bin(directory, update):
+    """Serialize installers through the cleanup of the staging hard link."""
+    import fcntl
+
+    flags = os.O_RDONLY | os.O_DIRECTORY
+    fd = os.open(directory, flags | (os.O_NOFOLLOW if update else 0))
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield os.fstat(fd)
+    finally:
+        os.close(fd)
+
+
+def _upgrade(staged, target, previous, parent):
+    """Keep the original. Never replace a file that appears during publication."""
+    if parent.st_uid != os.getuid() or parent.st_mode & 0o022:
+        raise OSError("Update in a bin directory you own that others cannot write to.")
+    if _command(target) != previous:
+        raise OSError("The command changed during the update. Check it before retrying.")
+    backup = Path(tempfile.mkdtemp(dir=target.parent, prefix=".contextpins-previous-")) / target.name
+    try:
+        os.rename(target, backup)
+        try:
+            # Check the object we actually moved. A concurrent rename can
+            # change which file the original path names after the first read.
+            if _command(backup) != previous:
+                raise OSError("The command changed during the update. Check it before retrying.")
+            os.link(staged, target)
+        except BaseException as error:
+            try:
+                os.link(backup, target, follow_symlinks=False)
+                backup.unlink()
+            except OSError:
+                raise OSError(
+                    f"Could not restore automatically. Check the backup at {backup}"
+                ) from error
+            raise
+    finally:
+        with suppress(OSError):
+            backup.parent.rmdir()  # Only an empty rollback directory.
+    print(f"Previous command kept at {backup}")
+
+
+def _publish(directory, blob, *, reuse=False, update=False):
+    """Publish a complete executable. Only an explicit update can move an old helper."""
+    directory.mkdir(mode=0o755, exist_ok=True, parents=True)
     target = directory / "contextpins"
-    with tempfile.NamedTemporaryFile(dir=directory, prefix=".contextpins-") as stream:
+    with (
+        _locked_bin(directory, update) as parent,
+        tempfile.NamedTemporaryFile(dir=directory, prefix=".contextpins-") as stream,
+    ):
         stream.write(blob)
         stream.flush()
         os.fchmod(stream.fileno(), 0o755)
@@ -82,8 +146,12 @@ def _publish(directory, blob, *, reuse=False):
         try:
             os.link(stream.name, target)
         except FileExistsError:
-            if reuse and _same_command(target, blob):
-                return target
+            if reuse and (previous := _command(target)):
+                if previous[2] == blob:
+                    return target
+                if update and hashlib.sha256(previous[2]).hexdigest() in PREVIOUS_COMMANDS:
+                    _upgrade(stream.name, target, previous, parent)
+                    return target
             raise FileExistsError(errno.EEXIST, "Already exists", str(target)) from None
     return target
 
@@ -101,10 +169,13 @@ def _plugin_files(source):
     yield "__main__.py", b"from contextpins.inbox import main\nraise SystemExit(main())\n"
 
 
-def install_plugin_command(directory):
+def install_plugin_command(directory, *, update=False):
     """Build the note command directly from the installed plugin, offline."""
     source = Path(__file__).resolve().parent
-    return _publish(directory, _archive(_plugin_files(source)), reuse=True)
+    # Store this small helper uncompressed so releases have identical bytes
+    # across Python and zlib versions. The full recorder stays compressed.
+    blob = _archive(_plugin_files(source), compression=zipfile.ZIP_STORED)
+    return _publish(directory, blob, reuse=True, update=update)
 
 
 def _undo_creation(path, original, data=None):
@@ -163,18 +234,22 @@ def main():
     import shlex
     import sys
 
-    parser = argparse.ArgumentParser(description="Install the local ContextPins note command.")
+    parser = argparse.ArgumentParser(
+        description="Install the local ContextPins note command.", allow_abbrev=False
+    )
     parser.add_argument("directory", nargs="?", type=Path, default=Path.home() / ".local/bin")
+    parser.add_argument(
+        "--update", action="store_true", help="back up a recognized older note command and update it"
+    )
     args = parser.parse_args()
     if sys.version_info < (3, 9) or sys.platform not in ("darwin", "linux"):
         parser.error("Use Python 3.9 or later on macOS or Linux.")
     try:
         import sqlite3  # noqa: F401
-        import zlib  # noqa: F401
     except ImportError:
-        parser.error("Use a Python build with SQLite and zlib.")
+        parser.error("Use a Python build with SQLite.")
     try:
-        target = install_plugin_command(args.directory.expanduser().absolute())
+        target = install_plugin_command(args.directory.expanduser().absolute(), update=args.update)
     except FileExistsError as exc:
         parser.error(f"Already exists. Left untouched  {exc.filename!r}")
     except OSError as exc:

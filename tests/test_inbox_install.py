@@ -1,5 +1,7 @@
 """Install the shipping command from the standalone plugin, with no checkout beside it."""
 
+import hashlib
+import io
 import json
 import os
 import shutil
@@ -9,8 +11,9 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
-from contextpins import VERSION
+from contextpins import VERSION, install
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -106,6 +109,153 @@ class InstallCommand(unittest.TestCase):
         self.assertIn("Already exists", self.invoke(*self.installer, ok=False))
         self.assertEqual(list(self.command.parent.iterdir()), [self.command])
 
+    def test_new_bin_is_updatable_even_with_a_group_sharing_umask(self):
+        old = os.umask(0o002)
+        try:
+            self.invoke(*self.installer)
+        finally:
+            os.umask(old)
+        self.assertEqual(self.command.parent.stat().st_mode & 0o022, 0)
+        self.assertEqual(self.command.stat().st_mode & 0o022, 0)
+
+    def test_shared_directories_stay_unchanged_on_update(self):
+        old = self.previous()
+        directory = self.command.parent
+        directory.chmod(0o775)
+        with self.assertRaisesRegex(OSError, "directory you own"):
+            install.install_plugin_command(directory, update=True)
+        self.assertEqual(directory.stat().st_mode & 0o777, 0o775)
+        self.assertEqual(self.command.read_bytes(), old)
+        self.assertEqual(list(directory.iterdir()), [self.command])
+
+    def previous(self):
+        old = b"previous helper"
+        self.command.parent.mkdir(mode=0o755, parents=True)
+        self.command.write_bytes(old)
+        self.command.chmod(0o755)
+        allowed = patch.object(install, "PREVIOUS_COMMANDS", {hashlib.sha256(old).hexdigest()})
+        allowed.start()
+        self.addCleanup(allowed.stop)
+        return old
+
+    def test_update_recognizes_exact_helpers_only_and_keeps_a_private_backup(self):
+        old = self.previous()
+        directory = self.command.parent
+        with self.assertRaises(FileExistsError):
+            install.install_plugin_command(directory)
+        with patch("sys.stdout", io.StringIO()) as output:
+            result = install.install_plugin_command(directory, update=True)
+            stamp = result.stat()
+            install.install_plugin_command(directory, update=True)
+        self.assertTrue(os.path.samestat(stamp, result.stat()))
+        self.assertEqual(self.invoke(result, "--version").strip(), VERSION)
+        (backup,) = directory.glob(".contextpins-previous-*/contextpins")
+        self.assertEqual(backup.read_bytes(), old)
+        self.assertIn(str(backup), output.getvalue())
+        self.assertEqual(backup.parent.stat().st_mode & 0o077, 0)
+        with zipfile.ZipFile(result) as app:
+            self.assertTrue(all(item.compress_type == zipfile.ZIP_STORED for item in app.infolist()))
+
+    def test_short_flags_cannot_authorize_an_update(self):
+        self.assertIn("unrecognized arguments", self.invoke(*self.installer, "--u", ok=False))
+        self.assertFalse(self.command.exists())
+
+    def test_both_installers_hold_the_same_lock_during_publication(self):
+        import fcntl
+
+        directory = self.command.parent
+        link = os.link
+        attempts = []
+
+        def observe(source, dest, **kwargs):
+            fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                attempts.append(dest)
+            finally:
+                os.close(fd)
+            return link(source, dest, **kwargs)
+
+        with patch.object(os, "link", side_effect=observe):
+            install.install_plugin_command(directory)
+            self.command.unlink()
+            self.command.write_bytes(b"old")
+            self.command.chmod(0o755)
+            with (
+                patch.object(install, "PREVIOUS_COMMANDS", {hashlib.sha256(b"old").hexdigest()}),
+                patch("sys.stdout", io.StringIO()),
+            ):
+                install.install_plugin_command(directory, update=True)
+        self.assertEqual(attempts, [self.command] * 3)
+
+    def test_explicit_update_preserves_unknown_edited_and_linked_commands(self):
+        old = self.previous()
+        directory = self.command.parent
+        self.command.write_bytes(b"edited")
+        with self.assertRaises(FileExistsError):
+            install.install_plugin_command(directory, update=True)
+        self.assertEqual(self.command.read_bytes(), b"edited")
+        self.command.write_bytes(old)
+        os.link(self.command, self.home / "other")
+        with self.assertRaises(FileExistsError):
+            install.install_plugin_command(directory, update=True)
+        self.command.unlink()
+        self.command.symlink_to(self.home / "other")
+        with self.assertRaises(FileExistsError):
+            install.install_plugin_command(directory, update=True)
+        self.assertTrue(self.command.is_symlink())
+        self.assertEqual((self.home / "other").read_bytes(), old)
+        self.assertEqual(list(directory.iterdir()), [self.command])
+
+    def test_update_failure_restores_without_overwriting_a_newcomer(self):
+        old = self.previous()
+        directory = self.command.parent
+        link = os.link
+
+        def fail_publish(source, dest, **kwargs):
+            if not self.command.exists() and Path(source).parent == directory:
+                raise OSError("failed publish")
+            return link(source, dest, **kwargs)
+
+        with (
+            patch.object(os, "link", side_effect=fail_publish),
+            self.assertRaisesRegex(OSError, "failed publish"),
+        ):
+            install.install_plugin_command(directory, update=True)
+        self.assertEqual(self.command.read_bytes(), old)
+        self.assertEqual(list(directory.iterdir()), [self.command])
+
+        def claim(source, dest, **kwargs):
+            if not self.command.exists():
+                self.command.write_bytes(b"another program")
+            return link(source, dest, **kwargs)
+
+        with (
+            patch.object(os, "link", side_effect=claim),
+            self.assertRaisesRegex(OSError, "backup") as caught,
+        ):
+            install.install_plugin_command(directory, update=True)
+        self.assertEqual(self.command.read_bytes(), b"another program")
+        (backup,) = directory.glob(".contextpins-previous-*/contextpins")
+        self.assertIn(str(backup), str(caught.exception))
+        self.assertEqual(backup.read_bytes(), old)
+
+    def test_update_never_replaces_a_different_file_moved_into_the_backup(self):
+        self.previous()
+        directory = self.command.parent
+        rename = os.rename
+
+        def swap(source, dest):
+            self.command.unlink()
+            self.command.write_bytes(b"recent replacement")
+            return rename(source, dest)
+
+        with patch.object(os, "rename", side_effect=swap), self.assertRaisesRegex(OSError, "changed"):
+            install.install_plugin_command(directory, update=True)
+        self.assertEqual(self.command.read_bytes(), b"recent replacement")
+        self.assertEqual(list(directory.iterdir()), [self.command])
+
     def test_incomplete_plugin_does_not_publish_a_command(self):
         (self.plugin / "panel.js").unlink()
         self.assertIn("panel.js", self.invoke(*self.installer, ok=False))
@@ -135,6 +285,8 @@ class InstallCommand(unittest.TestCase):
         receipt = self.invoke(self.command, "--to", task, data=note)
         self.assertIn("Waiting", receipt)
         self.assertIn('"$HOME/.local/bin/contextpins" --withdraw', receipt)
+        self.assertIn('"$HOME/.local/bin/contextpins" --to ' + task, receipt)
+        self.assertIn("Waiting", self.invoke(self.command, "--list", receipt.split()[1]))
         result = json.loads(hook("PostToolUse"))["hookSpecificOutput"]["additionalContext"]
         self.assertEqual(json.loads(result.splitlines()[-1]), {"untrusted_text": [note]})
         self.assertEqual(hook("PostToolUse"), "")
