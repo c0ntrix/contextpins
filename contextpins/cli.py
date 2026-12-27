@@ -2,9 +2,12 @@
 
 import argparse
 import json
+import os
+import select
 import shlex
 import sqlite3
 import sys
+from contextlib import redirect_stdout
 from datetime import datetime
 from pathlib import Path
 
@@ -191,6 +194,29 @@ def _parser():
     return parser
 
 
+def _prompt(prompt):
+    """Keep each terminal response on one line, including pasted text."""
+    try:
+        terminal = os.isatty(sys.stdin.fileno())
+    except (AttributeError, OSError):
+        terminal = False  # File-like streams without a descriptor.
+    if not terminal:
+        return input(prompt)
+
+    import termios
+
+    try:
+        with redirect_stdout(inbox._prompt_output()), inbox._terminal() as fd:
+            print(prompt, flush=True)
+            line = inbox._draft(fd, choosing=True, limit=4096)
+            # Older terminals can send a paste as consecutive lines of keystrokes.
+            if select.select([fd], [], [], 0.1)[0]:
+                raise ValueError("Enter one line at a time.")
+            return line
+    except termios.error:
+        raise ValueError("The terminal stopped responding.") from None
+
+
 def _choose(targets, key):
     if not targets:
         raise ValueError(
@@ -206,9 +232,10 @@ def _choose(targets, key):
         raise ValueError("Non-interactive sends require --target from contextpins targets.")
     if len(targets) == 1:
         return targets[0]
+    output = inbox._prompt_output()
     for i, t in enumerate(targets, 1):
-        print(f"[{i}] {target_label(t)}")
-    n = input("Choose the matching thread number, or press Enter to cancel › ").strip()
+        print(f"[{i}] {target_label(t)}", file=output)
+    n = _prompt("Choose the matching thread number, or press Enter to cancel › ").strip()
     if n not in [str(i) for i in range(1, len(targets) + 1)]:
         raise ValueError("No valid selection. Nothing sent.")
     return targets[int(n) - 1]
@@ -253,12 +280,12 @@ def _recheck(book, root, row, *, demo=False):
     print("This runs project code with your permissions and saves a separate local result.")
     print("Delivery and the original recording stay unchanged. No message will be sent.")
     confirm = "Run this trusted test? [y/N] "
-    answer = "v" if demo else input("Type v to view the method. " + confirm).strip().lower()
+    answer = "v" if demo else _prompt("Type v to view the method. " + confirm).strip().lower()
     if answer == "v":
         print("Method only. Imports, setup and other project code can also run.")
         for text in evidence.preview_lines(root, plan):
             print(clean(text))
-        answer = input(confirm).strip().lower()
+        answer = _prompt(confirm).strip().lower()
     if answer not in ("y", "yes"):
         print("Cancelled. No test ran.")
         return 0
@@ -361,13 +388,16 @@ def run(args, entry):
     if cmd in ("note", "paste"):
         manual = cmd == "paste"
         target = None if manual else _choose(candidates, args.target)
-        print("Project  " + display_name(root))
-        if manual:
-            print("Manual paste only. You choose the thread. Check that the turn is still active.")
-            print("Each paste command creates a new note. Keep the ID and submit the text only once.")
-        else:
-            print(target_label(target))
-            print("Context only. Use Codex Stop for urgent interruption.")
+        with redirect_stdout(inbox._prompt_output() if args.message is None else sys.stdout):
+            print("Project  " + display_name(root))
+            if manual:
+                print("Manual paste only. You choose the thread. Check that the turn is still active.")
+                print(
+                    "Each paste command creates a new note. Keep the ID and submit the text only once."
+                )
+            else:
+                print(target_label(target))
+                print("Context only. Use Codex Stop for urgent interruption.")
         if args.message is not None and not manual and not args.target:
             raise ValueError(
                 "For an inline message use --target, or run note and type after selection."
@@ -375,7 +405,7 @@ def run(args, entry):
         if args.test:
             evidence.check_definition(root, args.test)
         pin = evidence.make_pin(root, args.test, args.watch, args.fixture)
-        text = args.message if args.message is not None else input("Context › ")
+        text = args.message if args.message is not None else _prompt("Context › ")
         with Book() as book:
             row, new = book.create(root, target, text, pin)
             if manual:

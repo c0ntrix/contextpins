@@ -97,7 +97,7 @@ class Recheck(unittest.TestCase):
                 stdout=subprocess.DEVNULL,
             )
         helptext = subprocess.check_output(
-            [*PYTHON, cls.zipapp, "--help"],
+            [*PYTHON, cls.zipapp, "--help-all"],
             cwd=base,
             env=environment(base, base),
             encoding="utf-8",
